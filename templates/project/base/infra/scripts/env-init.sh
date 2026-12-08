@@ -22,12 +22,17 @@ can_generate() {
   esac
 }
 
+# Portable across Bash 3.2 (macOS /bin/bash) and Bash 4+: answers are kept in
+# dynamically named variables (answer_<NAME>) instead of an associative array.
+set_answer() { printf -v "answer_$1" '%s' "$2"; }
+get_answer() { local name="answer_$1"; printf '%s' "${!name:-}"; }
+
 random_secret() {
   node -e 'console.log(require("node:crypto").randomBytes(Number(process.argv[1])).toString("base64url"))' "$1"
 }
 
 signed_supabase_key() {
-  node - "${answers[JWT_SECRET]}" "$1" <<'NODE'
+  node - "$(get_answer JWT_SECRET)" "$1" <<'NODE'
 const { createHmac } = require("node:crypto");
 const [secret, role] = process.argv.slice(2);
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -59,8 +64,7 @@ validate_value() {
     die "${key} contains characters unsafe for the local environment-file format"
 }
 
-declare -a required_variables=()
-declare -A answers=()
+required_variables=()
 while IFS= read -r variable; do
   required_variables+=("${variable}")
 done < <(awk -F= '/^[A-Z][A-Z0-9_]*=CHANGE_ME/ { print $1 }' "${template}")
@@ -82,18 +86,34 @@ for variable in "${required_variables[@]}"; do
       log info "Generated a local value for ${variable}"
     fi
     if validate_value "${variable}" "${value}"; then
-      answers["${variable}"]="${value}"
+      set_answer "${variable}" "${value}"
       break
     fi
   done
 done
 
-[[ "${answers[JWT_SECRET]}" != "${answers[POSTGRES_PASSWORD]}" ]] || \
+[[ "$(get_answer JWT_SECRET)" != "$(get_answer POSTGRES_PASSWORD)" ]] || \
   die "JWT_SECRET must differ from POSTGRES_PASSWORD"
 
-cp -- "${template}" "${target}"
+# Render through awk/ENVIRON rather than `sed -i`: BSD and GNU sed disagree on
+# -i, and ENVIRON copies values verbatim (no `&` or `\` reinterpretation).
+answer_environment=()
 for variable in "${required_variables[@]}"; do
-  sed -i "s|^${variable}=.*$|${variable}=${answers[${variable}]}|" "${target}"
+  answer_environment+=("INFRA9CORE_ANSWER_${variable}=$(get_answer "${variable}")")
 done
-chmod 600 "${target}"
+umask 077
+staged="$(mktemp "${target}.XXXXXX")"
+trap 'rm -f "${staged}"' EXIT
+env "${answer_environment[@]}" awk '
+  match($0, /^[A-Z][A-Z0-9_]*=/) {
+    key = substr($0, 1, RLENGTH - 1)
+    answer = "INFRA9CORE_ANSWER_" key
+    if (answer in ENVIRON) { print key "=" ENVIRON[answer]; next }
+  }
+  { print }
+' "${template}" > "${staged}"
+chmod 600 "${staged}"
+[[ ! -e "${target}" ]] || die "infra/env/.env appeared while collecting values; no changes made"
+mv -- "${staged}" "${target}"
+trap - EXIT
 log info "Created infra/env/.env with all required values. Run make doctor before startup."

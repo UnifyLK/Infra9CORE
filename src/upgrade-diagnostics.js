@@ -1,5 +1,6 @@
 import { access, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
+import { readApplicationRegistry } from "./application-registry.js";
 
 const locks = { npm: "package-lock.json", pnpm: "pnpm-lock.yaml", yarn: "yarn.lock", bun: "bun.lock" };
 async function exists(target) { try { await access(target); return true; } catch { return false; } }
@@ -28,7 +29,14 @@ export async function inspectReadinessUpgrade(root, manifest) {
     const content = await readFile(validator, "utf8");
     if (manifest.project?.backend === "firebase" && content.includes("BEGIN PRIVATE KEY") && !content.includes("--exclude='validate.sh'")) notices.push("Firebase credential validator may self-scan; adopt the validator exclusion fix");
   }
-  const dockerfile = path.join(root, "apps", "web", "Dockerfile");
-  if (apps.includes("sveltekit") && await exists(dockerfile) && (await readFile(dockerfile, "utf8")).includes("RUN npm install")) notices.push("SvelteKit Dockerfile uses mutable npm installation; adopt the workspace-aware frozen-install Dockerfile");
+  // Applications may be renamed, so locate SvelteKit apps through the registry
+  // and fall back to the legacy default directory.
+  const { records } = await readApplicationRegistry(root);
+  const sveltekitPaths = records.filter((record) => record.value?.type === "sveltekit" && typeof record.value.path === "string").map((record) => record.value.path);
+  if (!sveltekitPaths.length && apps.includes("sveltekit")) sveltekitPaths.push("apps/web");
+  for (const appPath of sveltekitPaths) {
+    const dockerfile = path.join(root, appPath, "Dockerfile");
+    if (await exists(dockerfile) && (await readFile(dockerfile, "utf8")).includes("RUN npm install")) notices.push(`${appPath}: SvelteKit Dockerfile uses mutable npm installation; adopt the workspace-aware frozen-install Dockerfile`);
+  }
   return notices;
 }

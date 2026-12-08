@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 
 COMPOSE := docker compose --env-file infra/env/.env -f infra/docker/docker-compose.yml -f infra/docker/docker-compose.apps.yml
 
-.PHONY: help infra9core env doctor validate config up down restart ps logs migrate rollback backup restore build clean
+.PHONY: help infra9core env doctor validate config up down restart ps logs migrate rollback backup restore build clean app-list app-validate app-register app-create app-unregister app-build app-test
 
 ##@ Getting started
 
@@ -68,6 +68,23 @@ backup: ## Create a timestamped PostgreSQL backup
 
 restore: ## Restore a backup (BACKUP=/absolute/path/file.dump)
 	@infra/scripts/db-restore.sh "$(BACKUP)"
+
+##@ Application registry
+
+app-list: ## List registered applications
+	@node tools/infra9core-app.mjs list
+app-validate: ## Validate every application registration
+	@node tools/infra9core-app.mjs validate
+app-register: ## Record an existing dir/submodule (APP=id; optional APP_PATH, TYPE, CAPABILITIES, DEPENDENCIES)
+	@node tools/infra9core-app.mjs register APP="$(APP)" APP_PATH="$(APP_PATH)" TYPE="$(TYPE)" CAPABILITIES="$(CAPABILITIES)" DEPENDENCIES="$(DEPENDENCIES)"
+app-create: ## Create a new empty app boundary (APP=id; optional GROUP, TYPE, CAPABILITIES, DEPENDENCIES)
+	@node tools/infra9core-app.mjs create APP="$(APP)" GROUP="$(GROUP)" TYPE="$(TYPE)" CAPABILITIES="$(CAPABILITIES)" DEPENDENCIES="$(DEPENDENCIES)"
+app-unregister: ## Remove only .infra9core/apps/APP.json; never deletes the app directory
+	@node tools/infra9core-app.mjs unregister APP="$(APP)"
+app-build: ## Run the build script of one registered JavaScript app (APP=id)
+	@node tools/infra9core-app.mjs run APP="$(APP)" SCRIPT=build
+app-test: ## Run the test script of one registered JavaScript app (APP=id)
+	@node tools/infra9core-app.mjs run APP="$(APP)" SCRIPT=test
 
 ##@ Cleanup
 

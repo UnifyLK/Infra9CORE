@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
@@ -58,8 +59,23 @@ function renderSarvaOpsImport(config) {
   return `# Managed by Infra9CORE. Import this file through SarvaOps; do not use it as /etc/caddy/Caddyfile.\n# Each site is deliberately an explicit single-host proxy because the SarvaOps importer rejects multi-host and wildcard blocks.\n# Wildcard tenancy needs a separately reviewed SarvaOps capability; it is intentionally not represented here.\n\n${normalizedHosts.map((host) => `www.${host} {\n\tredir https://${host}{uri} permanent\n}\n\n${host} {\n\treverse_proxy 127.0.0.1:${port}\n}\n`).join("\n")}`;
 }
 
+// Application boundaries come from the registry, the single source of
+// application identity, rather than from generation-time recipe choices.
+function registeredApplications() {
+  const directory = path.join(root, ".infra9core", "apps");
+  let files = [];
+  try { files = readdirSync(directory).filter((file) => file.endsWith(".json")).sort(); } catch { return "- No application is registered."; }
+  if (!files.length) return "- No application is registered.";
+  return files.map((file) => {
+    try {
+      const app = JSON.parse(readFileSync(path.join(directory, file), "utf8"));
+      return `- \`${app.path}\` (type \`${app.type}\`, id \`${app.id}\`)`;
+    } catch { return `- \`${file}\` is invalid; run \`make app-validate\``; }
+  }).join("\n");
+}
+
 function renderPrompt(config) {
-  const apps = config.project.apps.length ? config.project.apps.map((app) => `- \`${app}\``).join("\n") : "- No application recipe was selected.";
+  const apps = registeredApplications();
   const gatewayContract = config.deployment.gatewayExposureMode === "private-bff"
     ? "- Gateway exposure: `private-bff`; native Caddy exposes only the application. Kong and Studio remain Docker-private at `http://kong:8000`."
     : `- Gateway exposure: \`public-supabase\`; native Caddy exposes reviewed Supabase gateway routes and protected Studio at \`${config.deployment.studioDomain}\`.`;

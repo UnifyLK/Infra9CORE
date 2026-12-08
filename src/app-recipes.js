@@ -1,7 +1,6 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { APP_DEFAULT_NAMES } from "./constants.js";
 import { copyPath } from "./files.js";
 import { runCommand } from "./process.js";
 
@@ -30,7 +29,9 @@ async function renderDirectory(directory, variables) {
   }
 }
 
-export async function createApplications(root, appTypes, projectName, projectSlug, options = {}) {
+// `applications` is a list of `{ type, name }` selections; `name` is the
+// application id and directory under apps/.
+export async function createApplications(root, applications, projectName, projectSlug, options = {}) {
   const created = [];
   const variables = {
     PROJECT_NAME: projectName,
@@ -42,13 +43,13 @@ export async function createApplications(root, appTypes, projectName, projectSlu
     PACKAGE_MANAGER_VERSION: options.packageManagerVersion ?? "",
   };
 
-  for (const type of appTypes) {
-    const name = APP_DEFAULT_NAMES[type];
+  for (const { type, name } of applications) {
+    const appVariables = { APP_NAME: name, APP_PATH: `apps/${name}`, APP_SNAKE: name.replaceAll("-", "_"), APP_COMPACT: name.replaceAll("-", "") };
     const destination = path.join(root, "apps", name);
     if (type === "flutter" && options.scaffoldSdks !== false) {
       await runCommand("flutter", [
         "create",
-        "--project-name", `${variables.PROJECT_SNAKE}_mobile`,
+        "--project-name", `${variables.PROJECT_SNAKE}_${appVariables.APP_SNAKE}`,
         "--org", variables.ORGANIZATION_ID,
         "--platforms", options.flutterPlatforms.join(","),
         "--no-pub",
@@ -56,7 +57,7 @@ export async function createApplications(root, appTypes, projectName, projectSlu
       ], root);
     }
     await copyPath(path.join(appTemplates, type), destination);
-    await renderDirectory(destination, { ...variables, APP_NAME: name, APP_PATH: `apps/${name}` });
+    await renderDirectory(destination, { ...variables, ...appVariables });
     created.push({ type, name });
   }
   return created;

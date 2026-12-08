@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
@@ -18,8 +19,23 @@ const setEnv = (source, key, value) => {
 function renderCaddy(source, config) {
   return `# Managed by Infra9CORE. Re-run make infra9core to update this file.\n${source.replaceAll("{$TLS_EMAIL}", config.deployment.tlsEmail).replaceAll("{$APP_DOMAIN}", config.deployment.appDomain).replaceAll("{$APP_PORT}", String(config.deployment.appPort)).trimEnd()}\n`;
 }
+// Application boundaries come from the registry, the single source of
+// application identity, rather than from generation-time recipe choices.
+function registeredApplications() {
+  const directory = path.join(root, ".infra9core", "apps");
+  let files = [];
+  try { files = readdirSync(directory).filter((file) => file.endsWith(".json")).sort(); } catch { return "- No application is registered."; }
+  if (!files.length) return "- No application is registered.";
+  return files.map((file) => {
+    try {
+      const app = JSON.parse(readFileSync(path.join(directory, file), "utf8"));
+      return `- \`${app.path}\` (type \`${app.type}\`, id \`${app.id}\`)`;
+    } catch { return `- \`${file}\` is invalid; run \`make app-validate\``; }
+  }).join("\n");
+}
+
 function renderPrompt(config) {
-  const apps = config.project.apps.length ? config.project.apps.map((app) => `- \`${app}\``).join("\n") : "- No application recipe was selected.";
+  const apps = registeredApplications();
   return `# First-run coding-agent brief\n\nThis repository uses the managed Firebase backend profile. Treat \`.infra9core/config.json\` as non-secret deployment identity and \`infra/env/.env\` as local configuration. Never commit credentials, service-account JSON, API keys intended to be restricted, or provider tokens.\n\n## Selected application boundaries\n\n${apps}\n\n## Required first-run work\n\n1. Read \`AGENTS.md\`, \`docs/adr/0001-product-agnostic-infrastructure-baseline.md\`, \`docs/openapi.yaml\`, and all runbooks before changing infrastructure. Show me the folder tree, the main tools and what conventions Infra9CORE set up.\n2. Model the domain and record decisions in new ADRs before implementation.\n3. Define API contracts before Firebase Functions or application adapters; keep domain logic independent of Firebase SDKs.\n4. Design Firestore documents, indexes, Auth claims, and Storage paths. Add deny-by-default Firebase Rules with emulator tests before client integration.\n5. Configure \`infra/env/.env\`, then run \`make doctor\` and \`make firebase-emulators\`.\n6. Use Application Default Credentials or managed CI secrets for administration; never generate a self-hosted Firebase runtime.\n7. Add structured request tracing, tests, and runbook updates before deployment.\n\n## Guardrails\n\nFirebase is managed by Google. Do not add Supabase, Kong, Studio, Postgres lifecycle scripts, or Firebase-compatible Docker services to this profile. Use \`make firebase-deploy\` only after review of rules, indexes, Functions, and production identity.\n`;
 }
 const config = JSON.parse(await readFile(configPath, "utf8"));

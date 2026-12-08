@@ -1,13 +1,15 @@
-import { chmod, mkdir, readFile, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  APP_TYPES, BACKENDS, CONTAINERIZATIONS, DEFAULTS, FEATURES, FLUTTER_PLATFORMS, PACKAGE_MANAGERS,
+  BACKENDS, CONTAINERIZATIONS, DEFAULTS, FEATURES, FLUTTER_PLATFORMS, PACKAGE_MANAGERS,
   PACKAGE_MANAGER_VERSIONS,
 } from "./constants.js";
 import { createApplications } from "./app-recipes.js";
 import { createApplicationRegistration, registrationFileName } from "./application-registry.js";
-import { assertDestination, copyPath, replaceInFile, writeText } from "./files.js";
+import { parseApplicationSelections } from "./application-selection.js";
+import { copyPath, isNonEmptyDirectory, mergeDirectory, pathExists, replaceInFile, writeText } from "./files.js";
 import { runCommand } from "./process.js";
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -35,17 +37,21 @@ function unique(values) { return [...new Set(values)]; }
 
 export function normalizeOptions(options, cwd = process.cwd()) {
   const destinationInput = options.destination ?? "my-product";
-  const projectName = options.projectName ?? path.basename(destinationInput);
+  // Use the resolved directory name so `.` (the current repository root) works.
+  const projectName = options.projectName ?? path.basename(path.resolve(cwd, destinationInput));
   const slug = slugify(projectName);
   if (!slug) throw new Error("Project name must contain at least one letter or number");
-  const apps = unique(options.apps ?? DEFAULTS.apps);
+  // Re-normalizing an already-normalized config must keep its named selections;
+  // `apps` is then only the de-duplicated recipe list.
+  const applications = options.applications
+    ? parseApplicationSelections(options.applications.map(({ type, name }) => `${type}:${name}`))
+    : parseApplicationSelections(options.apps ?? DEFAULTS.apps);
+  const apps = unique(applications.map(({ type }) => type));
   const features = unique(options.features ?? DEFAULTS.features);
   const packageManager = options.packageManager ?? DEFAULTS.packageManager;
   const backend = options.backend ?? DEFAULTS.backend;
   const containerization = options.containerization ?? (backend === "firebase" ? "none" : "docker-compose");
-  const unknownApps = apps.filter((item) => !APP_TYPES.includes(item));
   const unknownFeatures = features.filter((item) => !FEATURES.includes(item));
-  if (unknownApps.length) throw new Error(`Unknown application type: ${unknownApps.join(", ")}`);
   if (unknownFeatures.length) throw new Error(`Unknown feature: ${unknownFeatures.join(", ")}`);
   if (!PACKAGE_MANAGERS.includes(packageManager)) throw new Error(`Unknown package manager: ${packageManager}`);
   if (!BACKENDS.includes(backend)) throw new Error(`Unknown backend: ${backend}`);
@@ -64,6 +70,7 @@ export function normalizeOptions(options, cwd = process.cwd()) {
     projectName,
     slug,
     apps,
+    applications,
     features,
     packageManager,
     backend,
@@ -77,7 +84,7 @@ export function describePlan(config) {
   return [
     `Project:        ${config.projectName}`,
     `Destination:    ${config.destination}`,
-    `Applications:   ${config.apps.join(", ") || "none"}`,
+    `Applications:   ${(config.applications ?? parseApplicationSelections(config.apps ?? [])).map(({ type, name }) => `apps/${name} (${type})`).join(", ") || "none"}`,
     `Backend:        ${config.backend}`,
     `Containers:     ${config.containerization}`,
     `Optional overlays: ${config.features.join(", ") || "none"}`,
@@ -97,7 +104,9 @@ async function copyBaseline(root, features, config) {
       path.join(root, destination),
     );
   }
-  if (nativeFirebase) await copyPath(path.join(projectTemplates, "base", "tools", "ci-verify.mjs"), path.join(root, "tools", "ci-verify.mjs"));
+  if (nativeFirebase) {
+    for (const tool of ["ci-verify.mjs", "infra9core-app.mjs"]) await copyPath(path.join(projectTemplates, "base", "tools", tool), path.join(root, "tools", tool));
+  }
   if (features.includes("ci")) {
     await copyPath(
       path.join(projectTemplates, "features/github-ci/.github"),
@@ -114,7 +123,7 @@ async function applyBackendProfile(root, backend, containerization) {
   for (const script of ["db-backup.sh", "db-migrate.sh", "db-restore.sh", "db-rollback.sh"]) {
     await rm(path.join(root, "infra", "scripts", script), { force: true });
   }
-  const firebaseFiles = ["AGENTS.md", "Makefile", "docs/README.md", "docs/adr/0001-product-agnostic-infrastructure-baseline.md", "docs/runbooks/deployment.md", "docs/runbooks/backup-restore.md", "infra/env/.env.example", "infra/scripts/doctor.sh", "infra/scripts/env-init.sh", "tools/validate.sh", "tools/infra9core-configure.mjs", "tools/infra9core-app.mjs"];
+  const firebaseFiles = ["AGENTS.md", "Makefile", "docs/README.md", "docs/adr/0001-product-agnostic-infrastructure-baseline.md", "docs/runbooks/deployment.md", "docs/runbooks/backup-restore.md", "infra/env/.env.example", "infra/scripts/doctor.sh", "infra/scripts/env-init.sh", "tools/validate.sh", "tools/infra9core-configure.mjs"];
   if (containerization === "docker-compose") firebaseFiles.push("infra/docker/docker-compose.yml", "infra/caddy/Caddyfile.example");
   for (const file of firebaseFiles) {
     await copyPath(path.join(projectTemplates, backend, file), path.join(root, file));
@@ -214,7 +223,6 @@ async function createProjectReadme(root, config, apps) {
 
 async function createManifest(root, config, apps) {
   const version = await packageVersion();
-  const appDirectories = Object.fromEntries(apps.map(({ type, name }) => [type, name]));
   await writeText(path.join(root, ".infra9core", "manifest.json"), JSON.stringify({
     schemaVersion: 1,
     templateContractVersion: 1,
@@ -224,7 +232,6 @@ async function createManifest(root, config, apps) {
       apps: config.apps,
       backend: config.backend,
       containerization: config.containerization,
-      appDirectories,
       applicationRegistry: { directory: ".infra9core/apps", schemaVersion: 1 },
       features: config.features,
       packageManager: config.packageManager,
@@ -235,6 +242,7 @@ async function createManifest(root, config, apps) {
 }
 
 async function createApplicationRegistry(root, apps) {
+  await mkdir(path.join(root, ".infra9core", "apps"), { recursive: true });
   for (const app of apps) {
     const registration = createApplicationRegistration({ id: app.name, appPath: `apps/${app.name}`, type: app.type });
     await writeText(path.join(root, ".infra9core", "apps", registrationFileName(app.name)), JSON.stringify(registration, null, 2) + "\n");
@@ -255,59 +263,88 @@ async function createFirstRunConfiguration(root, config) {
   }, null, 2));
 }
 
+export const INCOMING_DIRECTORY = ".infra9core/incoming";
+
 export async function generateProject(rawOptions, cwd = process.cwd()) {
   const config = normalizeOptions(rawOptions, cwd);
   if (config.dryRun) return { config, plan: describePlan(config), created: false };
-  await assertDestination(config.destination, config.force);
-  await mkdir(config.destination, { recursive: true });
+  const existing = await isNonEmptyDirectory(config.destination);
+  if (existing && !config.existing && !config.force) {
+    throw new Error(`Destination is not empty: ${config.destination}. Use --existing to add Infra9CORE without overwriting any file, or --force to overwrite conflicting files after reviewing them.`);
+  }
+  if (existing && !config.force && await pathExists(path.join(config.destination, ".infra9core", "manifest.json"))) {
+    throw new Error(`${config.destination} is already an Infra9CORE project. Use 'create-infra9core app ...' or 'make app-register' to manage applications.`);
+  }
+  // Existing directories are generated into a private staging area first and
+  // merged afterwards, so nothing already present is touched mid-generation.
+  const staging = existing ? await mkdtemp(path.join(os.tmpdir(), "infra9core-staging-")) : null;
+  try {
+    return await generateInto(staging ? path.join(staging, "project") : config.destination, config, existing);
+  } finally {
+    if (staging) await rm(staging, { recursive: true, force: true });
+  }
+}
+
+async function generateInto(root, config, existing) {
+  await mkdir(root, { recursive: true });
   for (const directory of [
     "apps", "docs", "infra", "packages", "shared", "tools",
   ]) {
-    await mkdir(path.join(config.destination, directory), { recursive: true });
+    await mkdir(path.join(root, directory), { recursive: true });
   }
-  await copyBaseline(config.destination, config.features, config);
-  await applyBackendProfile(config.destination, config.backend, config.containerization);
+  await copyBaseline(root, config.features, config);
+  await applyBackendProfile(root, config.backend, config.containerization);
   const apps = await createApplications(
-    config.destination,
-    config.apps,
+    root,
+    config.applications,
     config.projectName,
     config.slug,
     { ...config, packageManagerVersion: PACKAGE_MANAGER_VERSIONS[config.packageManager] },
   );
-  if (config.containerization === "none") for (const app of apps) await rm(path.join(config.destination, "apps", app.name, "Dockerfile"), { force: true });
-  await writeText(path.join(config.destination, "apps/.gitkeep"), "");
-  await writeText(path.join(config.destination, "infra/.gitkeep"), "");
-  await writeText(path.join(config.destination, "packages/.gitkeep"), "");
-  await writeText(path.join(config.destination, "shared/.gitkeep"), "");
-  if (config.backend === "supabase") await writeText(path.join(config.destination, "supabase/functions/.gitkeep"), "");
-  await writeText(path.join(config.destination, "tools/.gitkeep"), "");
-  await createWorkspaceFiles(config.destination, config, apps);
-  await createApplicationRuntime(config.destination, apps, config.backend, config.packageManager, config.containerization);
-  await createProjectReadme(config.destination, config, apps);
-  await createManifest(config.destination, config, apps);
-  await createApplicationRegistry(config.destination, apps);
-  await createFirstRunConfiguration(config.destination, config);
-  await replaceInFile(path.join(config.destination, "infra/env/.env.example"), [
+  if (config.containerization === "none") for (const app of apps) await rm(path.join(root, "apps", app.name, "Dockerfile"), { force: true });
+  await writeText(path.join(root, "apps/.gitkeep"), "");
+  await writeText(path.join(root, "infra/.gitkeep"), "");
+  await writeText(path.join(root, "packages/.gitkeep"), "");
+  await writeText(path.join(root, "shared/.gitkeep"), "");
+  if (config.backend === "supabase") await writeText(path.join(root, "supabase/functions/.gitkeep"), "");
+  await writeText(path.join(root, "tools/.gitkeep"), "");
+  await createWorkspaceFiles(root, config, apps);
+  await createApplicationRuntime(root, apps, config.backend, config.packageManager, config.containerization);
+  await createProjectReadme(root, config, apps);
+  await createManifest(root, config, apps);
+  await createApplicationRegistry(root, apps);
+  await createFirstRunConfiguration(root, config);
+  await replaceInFile(path.join(root, "infra/env/.env.example"), [
     ["PROJECT_SLUG=change-me", `PROJECT_SLUG=${config.slug}`],
     ["COMPOSE_PROJECT_NAME=change-me", `COMPOSE_PROJECT_NAME=${config.slug}`],
   ]);
-  for (const script of ["tools/validate.sh", "tools/ci-verify.mjs", ...(config.containerization === "docker-compose" ? ["tools/container-policy.sh"] : []), "tools/infra9core-configure.mjs", ...(config.backend === "firebase" ? ["tools/infra9core-app.mjs"] : []), ...(config.backend === "supabase" ? ["infra/supabase/volumes/api/kong-entrypoint.sh"] : [])]) {
-    await chmod(path.join(config.destination, script), 0o755);
+  for (const script of ["tools/validate.sh", "tools/ci-verify.mjs", ...(config.containerization === "docker-compose" ? ["tools/container-policy.sh"] : []), "tools/infra9core-configure.mjs", "tools/infra9core-app.mjs", ...(config.backend === "supabase" ? ["infra/supabase/volumes/api/kong-entrypoint.sh"] : [])]) {
+    await chmod(path.join(root, script), 0o755);
   }
-  const scripts = await import("node:fs/promises").then(({ readdir }) => readdir(path.join(config.destination, "infra/scripts")));
+  const scripts = await import("node:fs/promises").then(({ readdir }) => readdir(path.join(root, "infra/scripts")));
   for (const script of scripts.filter((name) => name.endsWith(".sh"))) {
-    await chmod(path.join(config.destination, "infra/scripts", script), 0o755);
+    await chmod(path.join(root, "infra/scripts", script), 0o755);
   }
 
-  const git = { requested: Boolean(config.git), initialized: false };
+  let merge = null;
+  if (existing) {
+    const protectedDirectories = [];
+    for (const app of apps) if (await pathExists(path.join(config.destination, "apps", app.name))) protectedDirectories.push(`apps/${app.name}`);
+    merge = await mergeDirectory(root, config.destination, { overwrite: Boolean(config.force), protectedDirectories, incomingDirectory: INCOMING_DIRECTORY });
+  }
+
+  const git = { requested: Boolean(config.git), initialized: false, existing: false };
   if (config.git) {
-    await runCommand("git", ["init", "--initial-branch=main"], config.destination);
-    git.initialized = true;
+    if (await pathExists(path.join(config.destination, ".git"))) git.existing = true;
+    else {
+      await runCommand("git", ["init", "--initial-branch=main"], config.destination);
+      git.initialized = true;
+    }
   }
   if (config.install && apps.some(({ type }) => ["sveltekit", "tauri"].includes(type))) {
     await runCommand(config.packageManager, ["install"], config.destination);
   }
-  return { config, apps, git, created: true };
+  return { config, apps, git, merge, created: true };
 }
 
 export async function packageVersion() {

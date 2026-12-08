@@ -1,1 +1,1 @@
-fn main() { {{PROJECT_SNAKE}}_desktop::run(); }
+fn main() { {{PROJECT_SNAKE}}_{{APP_SNAKE}}::run(); }

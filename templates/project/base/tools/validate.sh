@@ -10,6 +10,9 @@ for file in infra/scripts/*.sh; do
   bash -n "${file}"
 done
 sh -n infra/supabase/volumes/api/kong-entrypoint.sh
+node --check tools/infra9core-configure.mjs
+node --check tools/infra9core-app.mjs
+node tools/infra9core-app.mjs validate
 
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck infra/scripts/*.sh infra/supabase/volumes/api/kong-entrypoint.sh

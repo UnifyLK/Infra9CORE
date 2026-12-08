@@ -1,8 +1,8 @@
 import { lstat, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
-import { APP_DEFAULT_NAMES, APP_TYPES, BACKENDS, CONTAINERIZATIONS, FEATURES, PACKAGE_MANAGERS } from "./constants.js";
+import { APP_TYPES, BACKENDS, CONTAINERIZATIONS, FEATURES, PACKAGE_MANAGERS } from "./constants.js";
 import { deriveSarvaOpsPorts } from "./sarvaops-ports.js";
-import { resolveRegistrationPath, validateApplicationRegistration, validateApplicationRegistrationSet } from "./application-registry.js";
+import { ID_PATTERN, validateApplicationRegistry } from "./application-registry.js";
 
 const requiredDirectories = ["apps", "docs", "infra", "packages", "shared", "tools"];
 const requiredSupabaseDirectories = [
@@ -42,35 +42,23 @@ function validateManifest(manifest, findings) {
   if (project.backend === "supabase" && containerization !== "docker-compose") findings.push("Supabase requires docker-compose containerization");
   if (!isStringArray(project.features, FEATURES)) findings.push("manifest features are invalid");
   if (!PACKAGE_MANAGERS.includes(project.packageManager)) findings.push("manifest package manager is invalid");
+  // `appDirectories` is legacy provenance written by 0.2.x generators.
+  // Application identity now lives only in `.infra9core/apps/`, so names are
+  // not enforced; values are still checked so they cannot point outside apps/.
+  if (project.appDirectories === undefined) return;
   if (!project.appDirectories || typeof project.appDirectories !== "object" || Array.isArray(project.appDirectories)) {
     findings.push("manifest application directories are invalid");
     return;
   }
-  for (const app of project.apps ?? []) {
-    if (project.appDirectories[app] !== APP_DEFAULT_NAMES[app]) findings.push(`manifest application directory is invalid: ${app}`);
+  for (const [app, directory] of Object.entries(project.appDirectories)) {
+    if (typeof directory !== "string" || !ID_PATTERN.test(directory)) findings.push(`manifest application directory is invalid: ${app}`);
   }
 }
 
-async function validateApplicationRegistry(root, findings) {
-  const registry = path.join(root, ".infra9core", "apps");
-  if (await isDirectory(registry)) {
-    const seenIds = new Set();
-    const seenPaths = new Set();
-    const registrations = [];
-    for (const entry of await readdir(registry)) {
-      if (!entry.endsWith(".json")) continue;
-      try {
-        const registration = JSON.parse(await readFile(path.join(registry, entry), "utf8"));
-        registrations.push(registration);
-        for (const finding of validateApplicationRegistration(registration)) findings.push(`${entry}: ${finding}`);
-        if (seenIds.has(registration.id)) findings.push(`${entry}: duplicate application id`);
-        if (seenPaths.has(registration.path)) findings.push(`${entry}: duplicate application path`);
-        seenIds.add(registration.id); seenPaths.add(registration.path);
-        if (registration.path && !(await isDirectory(resolveRegistrationPath(root, registration)))) findings.push(`${entry}: registered application path is missing`);
-      } catch { findings.push(`${entry}: registration is invalid JSON`); }
-    }
-    for (const finding of validateApplicationRegistrationSet(registrations)) findings.push(`application registry: ${finding}`);
-  }
+async function inspectApplicationRegistry(root, findings) {
+  if (!(await isDirectory(path.join(root, ".infra9core", "apps")))) return false;
+  for (const finding of await validateApplicationRegistry(root)) findings.push(finding);
+  return true;
 }
 
 function validateFirstRunConfig(config, findings, backend) {
@@ -123,7 +111,7 @@ export async function inspectProject(projectPath) {
     return { root, manifest: null, findings, ok: false };
   }
   validateManifest(manifest, findings);
-  await validateApplicationRegistry(root, findings);
+  const hasRegistry = await inspectApplicationRegistry(root, findings);
   let firstRunConfig;
   try {
     firstRunConfig = JSON.parse(await readFile(path.join(root, ".infra9core", "config.json"), "utf8"));
@@ -150,10 +138,14 @@ export async function inspectProject(projectPath) {
       findings.push("private-bff Caddyfile exposes a prohibited Supabase or Studio route");
     }
   }
-  for (const app of manifest.project?.apps ?? []) {
-    const directory = manifest.project.appDirectories?.[app];
-    if (!directory || !(await isDirectory(path.join(root, "apps", APP_DEFAULT_NAMES[app])))) {
-      findings.push(`selected app directory missing: ${app}`);
+  // Legacy projects without a registry are checked against generation-time
+  // provenance. With a registry, registrations are authoritative: removing or
+  // renaming a generated application is a product decision, not drift.
+  if (!hasRegistry) {
+    for (const [app, directory] of Object.entries(manifest.project?.appDirectories ?? {})) {
+      if (typeof directory === "string" && ID_PATTERN.test(directory) && !(await isDirectory(path.join(root, "apps", directory)))) {
+        findings.push(`selected app directory missing: ${app}`);
+      }
     }
   }
   const major = Number(process.versions.node.split(".", 1)[0]);

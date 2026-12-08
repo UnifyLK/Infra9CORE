@@ -1,6 +1,9 @@
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
-import { APP_TYPES, BACKENDS, CONTAINERIZATIONS, DEFAULTS, FEATURES, PACKAGE_MANAGERS } from "./constants.js";
+import path from "node:path";
+import { APP_DEFAULT_NAMES, APP_TYPES, BACKENDS, CONTAINERIZATIONS, DEFAULTS, FEATURES, PACKAGE_MANAGERS } from "./constants.js";
+import { parseApplicationSelections } from "./application-selection.js";
+import { isNonEmptyDirectory } from "./files.js";
 
 function list(value) {
   return value.split(",").map((item) => item.trim().toLowerCase()).filter(Boolean);
@@ -20,12 +23,32 @@ export async function collectInteractiveOptions(initial) {
   const rl = createInterface({ input: stdin, output: stdout });
   try {
     const destination = initial.destination ?? await ask(rl, "Destination directory", "my-product");
-    const projectName = initial.projectName ?? await ask(rl, "Project name", destination.split("/").at(-1));
-    const apps = initial.apps ?? list(await ask(
+    let existing = initial.existing;
+    if (!existing && !initial.force && await isNonEmptyDirectory(path.resolve(destination))) {
+      const answer = await ask(rl, `${path.resolve(destination)} is not empty. Add Infra9CORE without overwriting existing files? [y/N]`, "N");
+      if (!/^y(es)?$/i.test(answer)) throw new Error("Cancelled; no files were written");
+      existing = true;
+    }
+    const projectName = initial.projectName ?? await ask(rl, "Project name", path.basename(path.resolve(destination)));
+    let apps = initial.apps ?? list(await ask(
       rl,
-      `Applications [${APP_TYPES.join(", ")}]`,
+      `Applications [${APP_TYPES.join(", ")}] (type or type:name)`,
       DEFAULTS.apps.join(","),
     ));
+    if (!initial.apps) {
+      // Ask for a name for every selection that did not already give one.
+      const named = [];
+      for (const selection of apps) {
+        const [type, name] = selection.split(":");
+        if (name !== undefined) { named.push(selection); continue; }
+        parseApplicationSelections([type]);
+        const chosen = await ask(rl, `Name for the ${type} application (directory apps/<name>)`, APP_DEFAULT_NAMES[type]);
+        named.push(`${type}:${chosen}`);
+      }
+      parseApplicationSelections(named);
+      apps = named;
+    }
+    const types = apps.map((selection) => selection.split(":")[0]);
     const features = initial.features ?? list(await ask(
       rl,
       `Infrastructure [${FEATURES.join(", ")}]`,
@@ -39,12 +62,12 @@ export async function collectInteractiveOptions(initial) {
       DEFAULTS.packageManager,
     );
     const organizationId = initial.organizationId ?? (
-      apps.includes("flutter") || apps.includes("tauri")
+      types.includes("flutter") || types.includes("tauri")
         ? await ask(rl, "Reverse-domain organization ID", "com.example")
         : "com.example"
     );
     const flutterPlatforms = initial.flutterPlatforms ?? (
-      apps.includes("flutter")
+      types.includes("flutter")
         ? list(await ask(rl, "Flutter platforms", "android,ios,web,linux,macos,windows"))
         : undefined
     );
@@ -52,6 +75,7 @@ export async function collectInteractiveOptions(initial) {
     return {
       ...initial,
       destination,
+      existing,
       projectName,
       apps,
       features,

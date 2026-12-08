@@ -7,7 +7,10 @@ own a database, Functions codebase, Hosting target, tenant, or business domain.
 Use `make app-create APP=sample-app GROUP=services TYPE=sveltekit` to create a
 generic application boundary, then use `make app-validate` to validate it. The
 command creates no Firebase resources, rules/indexes, Functions codebases, or
-deployment plans.
+deployment plans. To record an application that already exists, including a Git
+submodule, use `make app-register APP=<id> APP_PATH=apps/<dir> TYPE=<type>`.
+`make app-unregister APP=<id>` removes only the registration file. The same
+commands exist for every backend profile; see ADR 0008.
 
 ## Native Firebase topology belongs to the project
 

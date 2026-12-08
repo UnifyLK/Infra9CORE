@@ -1,10 +1,13 @@
 import { parseCliArguments } from "./arguments.js";
 import { collectInteractiveOptions } from "./prompt.js";
-import { describePlan, generateProject, INITIAL_DEVELOPER_HANDOFF, normalizeOptions, packageVersion } from "./generator.js";
+import { describePlan, generateProject, INCOMING_DIRECTORY, INITIAL_DEVELOPER_HANDOFF, normalizeOptions, packageVersion } from "./generator.js";
 import { inspectProject } from "./project-doctor.js";
 import { assertSupportedNode } from "./runtime.js";
 import { inspectReadinessUpgrade } from "./upgrade-diagnostics.js";
 import { emitSarvaOpsPortAllocation } from './operational-contracts.js';
+import { APPLICATION_USAGE, parseApplicationArguments, runApplicationCommand } from "./application-registry.js";
+import { access } from "node:fs/promises";
+import path from "node:path";
 
 const HELP = `Infra9CORE - production-minded multi-stack repository generator
 
@@ -12,11 +15,13 @@ Usage:
   create-infra9core [destination] [options]
   create-infra9core doctor [project-path]
   create-infra9core update [project-path] --check
+  create-infra9core app <list|validate|register|create|unregister> [--project <path>] [options]
   create-infra9core contract sarvaops-ports --project-number <n> --environment <production|uat|development> --output <file>
 
 Options:
   -n, --name <name>               Project display name
   -a, --apps <list>               sveltekit,flutter,python,go,rust,tauri,custom,none
+                                  Name an app with type:name, e.g. sveltekit:platform-app
   -f, --features <list>           Optional overlays: ci or none
       --backend <name>             supabase (default) or firebase
       --containerization <mode>    none or docker-compose (defaults by backend)
@@ -27,13 +32,40 @@ Options:
       --install                   Install JavaScript dependencies
       --no-git                    Do not initialize a Git repository
       --dry-run                   Print the generation plan without writing
-      --force                     Allow generation into a non-empty directory
+      --existing                  Add Infra9CORE to a non-empty directory (e.g. an existing
+                                  repository root, '.') without overwriting any file
+      --force                     Overwrite conflicting files in a non-empty directory
   -v, --version                   Print version
   -h, --help                      Show this help
 
-Example:
+Examples:
   npx @unifyit/create-infra9core@latest my-product --apps sveltekit,flutter --backend firebase --features ci --organization-id com.example
+  npx @unifyit/create-infra9core@latest my-product --apps sveltekit:platform-app,rust:relay-api,custom:tv-app
+  create-infra9core app register --project my-product --id tv-app --path apps/tv-app --type custom
 `;
+
+function reportMerge(merge, force) {
+  console.log(`Merged into an existing directory: ${merge.added.length} file(s) added, ${merge.unchanged.length} already identical.`);
+  for (const directory of merge.skippedDirectories) console.log(`- kept existing ${directory} untouched (no recipe files written); it is registered in .infra9core/apps/`);
+  if (force && merge.overwritten.length) console.log(`Overwritten (--force): ${merge.overwritten.join(", ")}`);
+  if (merge.conflicts.length) {
+    console.log(`Kept ${merge.conflicts.length} existing file(s); Infra9CORE versions were written to ${INCOMING_DIRECTORY}/ for review:`);
+    for (const file of merge.conflicts) console.log(`- ${file}`);
+    console.log(`Merge what you need (for example the Makefile targets and AGENTS.md rules), then delete ${INCOMING_DIRECTORY}/.`);
+  }
+}
+
+async function runApplicationSubcommand(argv) {
+  const { command, options } = parseApplicationArguments(argv);
+  if (!command || command === "help" || command === "--help") { console.log(`Usage: create-infra9core app <command> [--project <path>] [--id <id>] [--path <apps/...>] [--type <type>]\n\n${APPLICATION_USAGE}`); return; }
+  const root = path.resolve(options.project ?? ".");
+  // Refuse to write a registry into a directory that is not an Infra9CORE project.
+  await access(path.join(root, ".infra9core", "manifest.json")).catch(() => {
+    throw new Error(`${root} is not an Infra9CORE project (missing .infra9core/manifest.json); pass --project <path>`);
+  });
+  const status = await runApplicationCommand(argv, { root });
+  if (status) process.exitCode = status;
+}
 
 export async function run(argv) {
   assertSupportedNode();
@@ -80,6 +112,10 @@ export async function run(argv) {
     }
     return;
   }
+  if (argv[0] === "app") {
+    await runApplicationSubcommand(argv.slice(1));
+    return;
+  }
   if (argv[0] === 'contract') {
     if (argv[1] !== 'sarvaops-ports') throw new Error('Supported contract: sarvaops-ports');
     const value = (name) => {
@@ -104,7 +140,8 @@ export async function run(argv) {
   const result = await generateProject(config);
   if (result.created) {
     console.log(`Infra9CORE created ${result.config.projectName} at ${result.config.destination}`);
-    console.log(`Git initialization: ${result.git.initialized ? "initialized (main)" : "skipped (--no-git)"}.`);
+    console.log(`Git initialization: ${result.git.initialized ? "initialized (main)" : result.git.existing ? "existing repository kept" : "skipped (--no-git)"}.`);
+    if (result.merge) reportMerge(result.merge, result.config.force);
     console.log("Review the generated ADR and environment template before starting services.");
     console.log(`\n${"=".repeat(78)}\nREQUIRED BEFORE PRODUCT IMPLEMENTATION: INITIAL CODING-AGENT HANDOFF\n${"=".repeat(78)}`);
     const firstRun = result.config.containerization === "none"
