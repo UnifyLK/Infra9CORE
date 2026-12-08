@@ -10,6 +10,12 @@ import { applySarvaOpsPortAllocation } from "./sarvaops-ports.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const configPath = path.join(root, ".infra9core", "config.json");
 const yes = process.argv.includes("--yes");
+// Without a terminal, readline would stop silently at end of input and leave
+// the caller believing configuration succeeded.
+if (!yes && !process.stdin.isTTY) {
+  console.error("Infra9CORE configuration needs an interactive terminal. To accept the current values non-interactively, run: make infra9core YES=1");
+  process.exit(1);
+}
 const force = process.argv.includes("--force-managed-files");
 const ask = async (question, current, rl) => yes ? current : ((await rl.question(`${question} [${current}]: `)).trim() || current);
 const setEnv = (source, key, value) => {

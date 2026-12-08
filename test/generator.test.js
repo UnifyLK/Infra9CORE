@@ -244,7 +244,7 @@ test("environment setup prompts for and writes every required local value", asyn
   const destination = path.join(parent, "configured");
   try {
     await generateProject({ destination, projectName: "Configured", apps: [], features: [], packageManager: "npm", git: false });
-    const values = ["dbpass", "jwt-secret-long-enough", "anon-key", "service-key", "dashboard-user", "dashboard-pass", "smtp.example.test", "smtp-user", "smtp-pass"];
+    const values = ["dbpass", "jwt-secret-long-enough", "realtime16charsk", "anon-key", "service-key", "dashboard-user", "dashboard-pass", "smtp.example.test", "smtp-user", "smtp-pass"];
     const result = spawnSync(TEST_BASH, ["infra/scripts/env-init.sh"], {
       cwd: destination, input: `${values.join("\n")}\n`, encoding: "utf8",
     });
@@ -268,7 +268,7 @@ test("environment setup securely generates owned secrets when left blank", async
   const destination = path.join(parent, "configured");
   try {
     await generateProject({ destination, projectName: "Configured", apps: [], features: [], packageManager: "npm", git: false });
-    const values = ["", "", "", "", "dashboard-user", "", "smtp.example.test", "smtp-user", "smtp-pass"];
+    const values = ["", "", "", "", "", "dashboard-user", "", "smtp.example.test", "smtp-user", "smtp-pass"];
     const result = spawnSync(TEST_BASH, ["infra/scripts/env-init.sh"], {
       cwd: destination, input: `${values.join("\n")}\n`, encoding: "utf8",
     });
@@ -278,6 +278,7 @@ test("environment setup securely generates owned secrets when left blank", async
     assert.match(value("POSTGRES_PASSWORD"), /^[A-Za-z0-9_-]{40,}$/);
     assert.match(value("JWT_SECRET"), /^[A-Za-z0-9_-]{60,}$/);
     assert.match(value("DASHBOARD_PASSWORD"), /^[A-Za-z0-9_-]{40,}$/);
+    assert.match(value("REALTIME_DB_ENC_KEY"), /^[A-Za-z0-9_-]{16}$/);
     for (const [name, role] of [["SUPABASE_ANON_KEY", "anon"], ["SUPABASE_SERVICE_ROLE_KEY", "service_role"]]) {
       const token = value(name);
       assert.match(token, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
@@ -289,12 +290,30 @@ test("environment setup securely generates owned secrets when left blank", async
   }
 });
 
+test("environment setup accepts values from the environment and fails clearly without input", async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "infra9core-env-noninteractive-"));
+  const destination = path.join(parent, "configured");
+  try {
+    await generateProject({ destination, projectName: "Configured", apps: [], features: [], packageManager: "npm", git: false });
+    const missing = spawnSync(TEST_BASH, ["infra/scripts/env-init.sh"], { cwd: destination, input: "", encoding: "utf8" });
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.stderr, /No input for DASHBOARD_USERNAME.*make env DASHBOARD_USERNAME=<value>/);
+    const env = { ...process.env, DASHBOARD_USERNAME: "admin", SMTP_HOST: "localhost", SMTP_USER: "none", SMTP_PASS: "none" };
+    const supplied = spawnSync(TEST_BASH, ["infra/scripts/env-init.sh"], { cwd: destination, input: "\n\n\n\n\n\n", encoding: "utf8", env });
+    assert.equal(supplied.status, 0, supplied.stderr);
+    assert.match(supplied.stdout, /Using SMTP_HOST from the environment/);
+    assert.match(await readFile(path.join(destination, "infra/env/.env"), "utf8"), /^SMTP_HOST=localhost$/m);
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
 test("environment setup rejects identical database and JWT secrets before writing", async () => {
   const parent = await mkdtemp(path.join(os.tmpdir(), "infra9core-env-secret-separation-"));
   const destination = path.join(parent, "configured");
   try {
     await generateProject({ destination, projectName: "Configured", apps: [], features: [], packageManager: "npm", git: false });
-    const values = ["same-secret", "same-secret", "anon-key", "service-key", "dashboard-user", "dashboard-pass", "smtp.example.test", "smtp-user", "smtp-pass"];
+    const values = ["same-secret", "same-secret", "", "anon-key", "service-key", "dashboard-user", "dashboard-pass", "smtp.example.test", "smtp-user", "smtp-pass"];
     const result = spawnSync(TEST_BASH, ["infra/scripts/env-init.sh"], {
       cwd: destination, input: `${values.join("\n")}\n`, encoding: "utf8",
     });

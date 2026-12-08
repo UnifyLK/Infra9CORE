@@ -11,6 +11,7 @@ async function existingRepository() {
   await mkdir(path.join(root, ".git"), { recursive: true });
   await writeFile(path.join(root, "README.md"), "# Mine\n");
   await writeFile(path.join(root, "Makefile"), "mine:\n\t@echo mine\n");
+  await writeFile(path.join(root, ".gitignore"), "node_modules/\n.idea/\n");
   await mkdir(path.join(root, "apps", "tv-app"), { recursive: true });
   await writeFile(path.join(root, "apps", "tv-app", ".git"), "gitdir: ../../.git/modules/tv-app\n");
   return { parent, root };
@@ -27,7 +28,7 @@ test("non-empty destinations require an explicit opt-in", async () => {
   const { parent, root } = await existingRepository();
   try {
     await assert.rejects(generateProject({ destination: root, apps: [], features: [], packageManager: "npm", git: false }), /--existing/);
-    assert.deepEqual((await readdir(root)).sort(), [".git", "Makefile", "README.md", "apps"]);
+    assert.deepEqual((await readdir(root)).sort(), [".git", ".gitignore", "Makefile", "README.md", "apps"]);
   } finally { await rm(parent, { recursive: true, force: true }); }
 });
 
@@ -39,6 +40,14 @@ test("--existing adds Infra9CORE to a repository root without overwriting anythi
     assert.equal(await readFile(path.join(root, "Makefile"), "utf8"), "mine:\n\t@echo mine\n");
     assert.match(await readFile(path.join(root, INCOMING_DIRECTORY, "Makefile"), "utf8"), /^app-register:/m);
     assert.deepEqual(result.merge.conflicts.sort(), ["Makefile", "README.md"]);
+    // Secret-protecting ignore entries are appended, never set aside.
+    const gitignore = await readFile(path.join(root, ".gitignore"), "utf8");
+    assert.match(gitignore, /^node_modules\/\n\.idea\/\n/);
+    assert.match(gitignore, /# Added by Infra9CORE\n[\s\S]*^\.env$/m);
+    assert.equal(gitignore.match(/^node_modules\/$/gm).length, 1);
+    assert.deepEqual(result.merge.appended, [".gitignore"]);
+    const { inspectProject } = await import("../src/project-doctor.js");
+    assert.ok((await inspectProject(root)).findings.some((finding) => finding.includes("unmerged Infra9CORE files")));
     // The pre-existing application directory (a submodule here) is never written into.
     assert.deepEqual(await readdir(path.join(root, "apps", "tv-app")), [".git"]);
     assert.deepEqual(result.merge.skippedDirectories, ["apps/tv-app"]);

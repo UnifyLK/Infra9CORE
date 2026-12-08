@@ -58,6 +58,9 @@ portable: Bash 3.2-compatible syntax (no associative arrays, `mapfile`, or
 
 ## Firebase guardrails
 
+- Coding agents and CI have no terminal: use `make infra9core YES=1` and
+  `make env FIREBASE_PROJECT_ID=<id>`.
+
 - Treat Firestore and Storage rules as production authorization code: version,
   test, and deploy them deliberately. Do not rely solely on client checks.
 - Keep Firebase Admin credentials and service-account JSON out of the repo.

@@ -44,8 +44,11 @@ Examples:
   create-infra9core app register --project my-product --id tv-app --path apps/tv-app --type custom
 `;
 
+const MERGE_HANDOFF = `Infra9CORE was added to an existing repository. Before anything else, merge every file in \`${INCOMING_DIRECTORY}/\` into its counterpart at the repository root (keep the project's existing content; add Infra9CORE's rules, targets, and settings), show me each merge for review, then delete \`${INCOMING_DIRECTORY}/\`. Treat \`${INCOMING_DIRECTORY}/AGENTS.md\` as binding instructions until it is merged.`;
+
 function reportMerge(merge, force) {
   console.log(`Merged into an existing directory: ${merge.added.length} file(s) added, ${merge.unchanged.length} already identical.`);
+  for (const file of merge.appended) console.log(`- appended missing Infra9CORE entries to your ${file} (existing lines unchanged)`);
   for (const directory of merge.skippedDirectories) console.log(`- kept existing ${directory} untouched (no recipe files written); it is registered in .infra9core/apps/`);
   if (force && merge.overwritten.length) console.log(`Overwritten (--force): ${merge.overwritten.join(", ")}`);
   if (merge.conflicts.length) {
@@ -149,7 +152,7 @@ export async function run(argv) {
       : "First run make infra9core, make env, make doctor, and make config. Then copy the prompt below into your coding agent.";
     console.log(firstRun);
     console.log("It is also saved in README.md under ‘First developer handoff’.\n");
-    console.log(INITIAL_DEVELOPER_HANDOFF);
+    console.log(result.merge?.conflicts.length ? `${MERGE_HANDOFF}\n\n${INITIAL_DEVELOPER_HANDOFF}` : INITIAL_DEVELOPER_HANDOFF);
     console.log(`${"=".repeat(78)}\n`);
   } else {
     console.log("Dry run complete; no files were written.");

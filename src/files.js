@@ -45,6 +45,8 @@ async function* walkFiles(root, relative = "") {
   }
 }
 
+const APPEND_MERGED_FILES = new Set([".gitignore", ".dockerignore"]);
+
 // Merges a freshly generated project into an existing directory.
 // - New files are copied.
 // - Identical files are left alone.
@@ -53,7 +55,7 @@ async function* walkFiles(root, relative = "") {
 // - Paths under `protectedDirectories` (existing application directories,
 //   which may be Git submodules) are never written into.
 export async function mergeDirectory(source, destination, { overwrite = false, protectedDirectories = [], incomingDirectory }) {
-  const result = { added: [], unchanged: [], conflicts: [], overwritten: [], skippedDirectories: [...protectedDirectories] };
+  const result = { added: [], unchanged: [], conflicts: [], overwritten: [], appended: [], skippedDirectories: [...protectedDirectories] };
   const isProtected = (file) => protectedDirectories.some((directory) => file === directory || file.startsWith(`${directory}/`));
   for await (const file of walkFiles(source)) {
     if (isProtected(file)) continue;
@@ -66,6 +68,18 @@ export async function mergeDirectory(source, destination, { overwrite = false, p
     }
     const [generated, current] = await Promise.all([readFile(from), readFile(to).catch(() => null)]);
     if (current && generated.equals(current)) { result.unchanged.push(file); continue; }
+    if (current && APPEND_MERGED_FILES.has(file)) {
+      // Ignore files protect secrets (.env) and build contexts. Keeping only the
+      // existing file could leave infra/env/.env committable, so the missing
+      // Infra9CORE entries are appended; existing lines are never changed.
+      const existing = new Set(current.toString("utf8").split(/\r?\n/).map((line) => line.trim()));
+      const missing = generated.toString("utf8").split(/\r?\n/).filter((line) => line.trim() && !existing.has(line.trim()));
+      if (!missing.length) { result.unchanged.push(file); continue; }
+      const separator = current.toString("utf8").endsWith("\n") ? "" : "\n";
+      await writeFile(to, `${current.toString("utf8")}${separator}\n# Added by Infra9CORE\n${missing.join("\n")}\n`);
+      result.appended.push(file);
+      continue;
+    }
     if (overwrite) {
       await copyPath(from, to);
       result.overwritten.push(file);

@@ -10,6 +10,12 @@ import { applySarvaOpsPortAllocation } from "./sarvaops-ports.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const configPath = path.join(root, ".infra9core", "config.json");
 const yes = process.argv.includes("--yes");
+// Without a terminal, readline would stop silently at end of input and leave
+// the caller believing configuration succeeded.
+if (!yes && !process.stdin.isTTY) {
+  console.error("Infra9CORE configuration needs an interactive terminal. To accept the current values non-interactively, run: make infra9core YES=1");
+  process.exit(1);
+}
 const force = process.argv.includes("--force-managed-files");
 const gatewayExposureModes = ["private-bff", "public-supabase"];
 
@@ -114,20 +120,26 @@ async function ask(question, current, rl) {
   return answer || current;
 }
 
+// Interactive answers are re-asked on invalid input instead of discarding
+// every earlier answer; with --yes an invalid stored value is an error.
+async function askValid(question, current, rl, isValid, message) {
+  for (;;) {
+    const value = await ask(question, current, rl);
+    if (isValid(value)) return value;
+    if (yes) throw new Error(message);
+    console.error(message);
+  }
+}
+
 async function askGatewayExposureMode(current, rl) {
-  const value = await ask("Gateway exposure mode (private-bff or public-supabase)", current, rl);
-  if (!gatewayExposureModes.includes(value)) throw new Error("Gateway exposure mode must be private-bff or public-supabase");
-  return value;
+  return askValid("Gateway exposure mode (private-bff or public-supabase)", current, rl, (value) => gatewayExposureModes.includes(value), "Gateway exposure mode must be private-bff or public-supabase");
 }
 
 async function askPortAllocation(current, rl) {
-  const provider = await ask("Host port allocation (direct or sarvaops)", current?.provider ?? "direct", rl);
-  if (!["direct", "sarvaops"].includes(provider)) throw new Error("Host port allocation must be direct or sarvaops");
+  const provider = await askValid("Host port allocation (direct or sarvaops)", current?.provider ?? "direct", rl, (value) => ["direct", "sarvaops"].includes(value), "Host port allocation must be direct or sarvaops");
   if (provider === "direct") return { provider };
-  const rawProjectNumber = await ask("SarvaOps project number", String(current?.projectNumber ?? ""), rl);
-  const projectNumber = Number(rawProjectNumber);
-  if (!Number.isInteger(projectNumber)) throw new Error("SarvaOps project number must be an integer");
-  return { provider, projectNumber };
+  const rawProjectNumber = await askValid("SarvaOps project number (1-64)", String(current?.projectNumber ?? ""), rl, (value) => Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 64, "SarvaOps project number must be an integer from 1 through 64");
+  return { provider, projectNumber: Number(rawProjectNumber) };
 }
 
 async function main() {

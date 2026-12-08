@@ -53,6 +53,10 @@ update before implementation.
   before any operator-approved reload.
 - Use `make infra9core`, `make env`, `make doctor`, `make build`, `make up`,
   `make migrate`, and `make validate` rather than ad-hoc lifecycle commands.
+- Coding agents and CI have no terminal: use `make infra9core YES=1` and
+  `make env NAME=value ...` (for example `make env DASHBOARD_USERNAME=admin
+  SMTP_HOST=localhost SMTP_USER=none SMTP_PASS=none`). Never hand-write
+  `infra/env/.env` to bypass `make env`.
 - Never commit `.env` files, credentials, JWTs, password hashes, provider tokens,
   or private registry credentials. `infra/env/.env` is local-only.
 - Production images come from the approved private registry, are pinned by

@@ -148,6 +148,11 @@ export async function inspectProject(projectPath) {
       }
     }
   }
+  // Files set aside by `create-infra9core --existing` are not in effect until
+  // merged; an unmerged AGENTS.md means agents are missing the rules.
+  if (await isDirectory(path.join(root, ".infra9core", "incoming"))) {
+    findings.push("unmerged Infra9CORE files in .infra9core/incoming/: merge each into its counterpart at the repository root, then delete the directory");
+  }
   const major = Number(process.versions.node.split(".", 1)[0]);
   if (major !== 24) findings.push(`generated project requires Node.js 24.x; found ${process.versions.node}`);
   return { root, manifest, findings, ok: findings.length === 0 };

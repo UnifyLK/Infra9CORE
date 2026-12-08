@@ -12,5 +12,10 @@ if [[ -f "${backup_file}.sha256" ]]; then
   sha256 -c "${backup_file}.sha256"
 fi
 log warn "Restoring ${backup_file} into the configured database"
-compose exec -T db pg_restore --username postgres --dbname postgres --clean --if-exists --no-owner < "${backup_file}"
+# Restore as supabase_admin and keep original owners: Supabase services rely
+# on owning their schemas (for example supabase_auth_admin owns auth.*).
+# graphql_public is recreated by the pg_graphql extension, not by the dump, so
+# it is left untouched. --single-transaction makes the restore all-or-nothing.
+compose exec -T db pg_restore --username supabase_admin --dbname postgres --clean --if-exists \
+  --exclude-schema=graphql_public --single-transaction < "${backup_file}"
 log info "Restore completed"

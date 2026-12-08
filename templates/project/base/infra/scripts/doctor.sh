@@ -8,6 +8,7 @@ done
 require_node_24
 docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is required"
 require_env
+require_workspace_lockfile
 
 if grep -Eq '(^|=)CHANGE_ME' "${ENV_FILE}"; then
   die "infra/env/.env still contains CHANGE_ME placeholders"
@@ -20,6 +21,16 @@ set +a
 
 [[ "${JWT_SECRET:-}" != "${POSTGRES_PASSWORD:-}" ]] || die "JWT_SECRET and POSTGRES_PASSWORD must differ"
 (( ${#JWT_SECRET} >= 32 )) || die "JWT_SECRET must contain at least 32 characters"
+realtime_key="${REALTIME_DB_ENC_KEY:-}"
+(( ${#realtime_key} == 16 )) || die "REALTIME_DB_ENC_KEY must be exactly 16 characters (rerun make env on a fresh .env or set it manually)"
+if [[ "${DEPLOY_ENV:-development}" == "production" ]]; then
+  [[ "${ENABLE_EMAIL_AUTOCONFIRM:-false}" != "true" ]] || die "ENABLE_EMAIL_AUTOCONFIRM=true is for local development only; configure SMTP for production"
+elif [[ "${ENABLE_EMAIL_AUTOCONFIRM:-false}" != "true" ]]; then
+  case "${SMTP_HOST:-}" in
+    localhost|127.0.0.1|none|*.invalid|*example*)
+      log warn "SMTP_HOST=${SMTP_HOST} is a placeholder, so email sign-up returns 500 (confirmation email cannot be sent). For local development set ENABLE_EMAIL_AUTOCONFIRM=true in infra/env/.env, or configure real SMTP" ;;
+  esac
+fi
 [[ "${SUPABASE_BIND_ADDRESS}" == "127.0.0.1" || "${DEPLOY_ENV}" != "production" ]] || \
   die "Production Supabase ports must bind to 127.0.0.1 behind native Caddy"
 [[ "${IMAGE_REGISTRY}" != "docker.io" || "${DEPLOY_ENV}" != "production" ]] || \

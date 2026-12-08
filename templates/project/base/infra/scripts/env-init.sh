@@ -17,7 +17,7 @@ is_secret() {
 
 can_generate() {
   case "$1" in
-    POSTGRES_PASSWORD|JWT_SECRET|SUPABASE_ANON_KEY|SUPABASE_SERVICE_ROLE_KEY|DASHBOARD_PASSWORD) return 0 ;;
+    POSTGRES_PASSWORD|JWT_SECRET|REALTIME_DB_ENC_KEY|SUPABASE_ANON_KEY|SUPABASE_SERVICE_ROLE_KEY|DASHBOARD_PASSWORD) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -48,6 +48,7 @@ generate_value() {
   case "$1" in
     POSTGRES_PASSWORD|DASHBOARD_PASSWORD) random_secret 32 ;;
     JWT_SECRET) random_secret 48 ;;
+    REALTIME_DB_ENC_KEY) random_secret 12 ;;
     SUPABASE_ANON_KEY) signed_supabase_key anon ;;
     SUPABASE_SERVICE_ROLE_KEY) signed_supabase_key service_role ;;
     *) return 1 ;;
@@ -59,6 +60,7 @@ validate_value() {
   local value="$2"
   [[ -n "${value}" ]] || die "${key} cannot be empty"
   [[ "${value}" != CHANGE_ME* ]] || die "${key} must be a real value, not a placeholder"
+  [[ "${key}" != "REALTIME_DB_ENC_KEY" || "${#value}" -eq 16 ]] || die "REALTIME_DB_ENC_KEY must be exactly 16 characters"
   [[ "${value}" != *$'\n'* && "${value}" != *$'\r'* ]] || die "${key} must be a single line"
   [[ "${value}" != *[[:space:]\"\'\`\\\$\|\#]* ]] || \
     die "${key} contains characters unsafe for the local environment-file format"
@@ -70,26 +72,41 @@ while IFS= read -r variable; do
 done < <(awk -F= '/^[A-Z][A-Z0-9_]*=CHANGE_ME/ { print $1 }' "${template}")
 
 (( ${#required_variables[@]} > 0 )) || die "Environment template has no required values"
+prompt_hint() {
+  case "$1" in
+    SMTP_HOST) printf ' (local development: a placeholder such as localhost works, but email sign-up then fails until real SMTP is set or ENABLE_EMAIL_AUTOCONFIRM=true)' ;;
+    SMTP_USER|SMTP_PASS) printf ' (local development: any placeholder)' ;;
+    DASHBOARD_USERNAME) printf ' (Studio dashboard login name)' ;;
+  esac
+}
+
+end_of_input=0
 log info "Collecting required local values. Secret input is hidden. This never overwrites an existing .env."
+log info "Non-interactive use: pass values as make env NAME=value; generated secrets are created when left blank."
 for variable in "${required_variables[@]}"; do
-  while true; do
-    prompt="${variable}: "
+  # A value supplied in the environment (for example `make env SMTP_HOST=...`)
+  # is used instead of prompting.
+  value="${!variable:-}"
+  if [[ -n "${value}" ]]; then
+    log info "Using ${variable} from the environment"
+  else
+    prompt="${variable}$(prompt_hint "${variable}"): "
     can_generate "${variable}" && prompt="${variable} (leave blank to generate securely): "
     if is_secret "${variable}"; then
-      read -r -s -p "${prompt}" value
+      read -r -s -p "${prompt}" value || end_of_input=1
       printf '\n'
     else
-      read -r -p "${prompt}" value
+      read -r -p "${prompt}" value || end_of_input=1
     fi
     if [[ -z "${value}" ]] && can_generate "${variable}"; then
       value="$(generate_value "${variable}")"
       log info "Generated a local value for ${variable}"
+    elif [[ -z "${value}" && "${end_of_input}" == 1 ]]; then
+      die "No input for ${variable}. Run make env in a terminal, or pass it: make env ${variable}=<value>"
     fi
-    if validate_value "${variable}" "${value}"; then
-      set_answer "${variable}" "${value}"
-      break
-    fi
-  done
+  fi
+  validate_value "${variable}" "${value}"
+  set_answer "${variable}" "${value}"
 done
 
 [[ "$(get_answer JWT_SECRET)" != "$(get_answer POSTGRES_PASSWORD)" ]] || \

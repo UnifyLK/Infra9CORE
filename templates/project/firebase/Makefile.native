@@ -3,8 +3,8 @@ SHELL := /usr/bin/env bash
 .PHONY: help infra9core env doctor validate firebase-emulators firebase-deploy clean app-list app-validate app-register app-create app-unregister app-build app-test
 help:
 	@awk 'BEGIN {FS=":.*## "; print "Usage: make <target>"} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
-infra9core: ## Configure Firebase deployment identity
-	@node tools/infra9core-configure.mjs
+infra9core: ## Configure Firebase deployment identity (YES=1 accepts current values non-interactively)
+	@node tools/infra9core-configure.mjs $(if $(YES),--yes)
 env: ## Create local Firebase configuration without overwriting it
 	@infra/scripts/env-init.sh
 doctor: ## Validate Node, Firebase tooling, and configuration

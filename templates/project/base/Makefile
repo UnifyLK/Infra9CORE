@@ -19,8 +19,8 @@ help: ## Show available commands
 		' $(MAKEFILE_LIST); \
 	}
 
-infra9core: ## Configure tracked infrastructure and generate the coding-agent brief
-	@node tools/infra9core-configure.mjs
+infra9core: ## Configure tracked infrastructure and generate the coding-agent brief (YES=1 accepts current values non-interactively)
+	@node tools/infra9core-configure.mjs $(if $(YES),--yes)
 
 ##@ Local environment
 

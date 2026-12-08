@@ -157,6 +157,8 @@ for local integration work; production Firebase services remain managed.
 From the generated project:
 
 ```bash
+corepack enable  # once per machine, for SvelteKit/Tauri projects
+pnpm install     # creates the lockfile Docker builds require; commit it
 make infra9core  # configure tracked, non-secret deployment identity
 make env         # create local-only secrets; prompts for required values
 make doctor      # verify tools, secrets, and Compose safety rules
@@ -172,6 +174,18 @@ make ps          # inspect service status
 `docs/infra9core/FIRST_RUN_AGENT_PROMPT.md`. It never reads, creates, or
 overwrites `infra/env/.env`. `make env` creates that local secret file only when
 absent, uses mode `0600`, and never replaces an existing file.
+
+Both commands also run without a terminal, for coding agents and CI:
+`make infra9core YES=1` accepts the current values, and `make env` takes values
+as arguments (for example `make env DASHBOARD_USERNAME=admin SMTP_HOST=localhost
+SMTP_USER=none SMTP_PASS=none`) and generates every secret it can. Without a
+terminal and without a required value, both stop with an error that names the
+fix.
+
+With placeholder SMTP values, Supabase email sign-up fails because the
+confirmation email cannot be sent. For local development, set
+`ENABLE_EMAIL_AUTOCONFIRM=true` in `infra/env/.env` or configure real SMTP.
+`make doctor` warns about this, and refuses auto-confirm in production.
 
 First-run configuration explicitly selects gateway exposure. `public-supabase`
 keeps the reviewed Supabase Caddy routes; `private-bff` exposes only the

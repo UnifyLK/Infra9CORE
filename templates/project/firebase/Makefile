@@ -18,8 +18,8 @@ help: ## Show available commands
 		' $(MAKEFILE_LIST); \
 	}
 
-infra9core: ## Configure tracked Firebase and deployment identity
-	@node tools/infra9core-configure.mjs
+infra9core: ## Configure tracked Firebase and deployment identity (YES=1 accepts current values non-interactively)
+	@node tools/infra9core-configure.mjs $(if $(YES),--yes)
 
 ##@ Local environment
 
