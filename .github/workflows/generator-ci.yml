@@ -8,8 +8,16 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Generated lifecycle scripts must work on Ubuntu (also the WSL2 path
+        # for Windows) and macOS. macOS exercises the system Bash 3.2, BSD
+        # userland tools, and Apple's GNU Make 3.81.
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - name: Check out source
         uses: actions/checkout@v5
@@ -22,5 +30,26 @@ jobs:
         run: npm ci
       - name: Test generator
         run: npm test
+      - name: Test generated scripts with the macOS system Bash 3.2
+        if: runner.os == 'macOS'
+        env:
+          INFRA9CORE_TEST_BASH: /bin/bash
+        run: |
+          /bin/bash --version | head -1
+          npm test
+      - name: Smoke-test generated Make targets
+        shell: bash
+        run: |
+          project="$RUNNER_TEMP/smoke"
+          node bin/create-infra9core.js "$project" --apps sveltekit:platform-app,custom:tv-app --features none --yes --no-git
+          cd "$project"
+          make --version | head -1
+          make help >/dev/null
+          make app-list
+          mkdir -p apps/relay-app
+          make app-register APP=relay-app TYPE=custom
+          make app-unregister APP=relay-app
+          test -d apps/relay-app
+          make app-validate
       - name: Verify published package contents
         run: npm run test:package

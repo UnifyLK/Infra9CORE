@@ -9,7 +9,8 @@ rollback="${REPO_ROOT}/supabase/rollbacks/${filename}"
 
 log warn "Applying rollback ${filename}"
 compose exec -T db psql --username postgres --dbname postgres --set=ON_ERROR_STOP=1 < "${rollback}"
-compose exec -T db psql --username postgres --dbname postgres --set=ON_ERROR_STOP=1 \
-  --variable="filename=${filename}" \
-  --command="delete from infrastructure.schema_migrations where filename = :'filename';"
+# psql substitutes :'variables' only in stdin/file scripts, never in --command.
+printf '%s\n' "delete from infrastructure.schema_migrations where filename = :'filename';" | \
+  compose exec -T db psql --username postgres --dbname postgres --set=ON_ERROR_STOP=1 \
+  --variable="filename=${filename}"
 log info "Rollback completed"

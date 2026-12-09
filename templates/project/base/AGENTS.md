@@ -53,10 +53,48 @@ update before implementation.
   before any operator-approved reload.
 - Use `make infra9core`, `make env`, `make doctor`, `make build`, `make up`,
   `make migrate`, and `make validate` rather than ad-hoc lifecycle commands.
+- Coding agents and CI have no terminal: use `make infra9core YES=1` and
+  `make env NAME=value ...` (for example `make env DASHBOARD_USERNAME=admin
+  SMTP_HOST=localhost SMTP_USER=none SMTP_PASS=none`). Never hand-write
+  `infra/env/.env` to bypass `make env`.
 - Never commit `.env` files, credentials, JWTs, password hashes, provider tokens,
   or private registry credentials. `infra/env/.env` is local-only.
 - Production images come from the approved private registry, are pinned by
   digest, scanned, and signed.
+
+## Application registry
+
+`.infra9core/apps/<id>.json` is the only record of application identity: its
+stable id, path under `apps/`, type, capabilities, and package dependencies.
+`.infra9core/manifest.json` is generator provenance only; never edit it to add,
+rename, or remove an application.
+
+- Add an application that already exists (including a Git submodule):
+  `make app-register APP=<id> APP_PATH=apps/<dir> TYPE=<type>`.
+- Create a new, empty application boundary: `make app-create APP=<id>`
+  (optional `GROUP=<dir>` nests it under `apps/<dir>/`). It refuses an
+  existing path.
+- Retire an application: `make app-unregister APP=<id>`. This removes only the
+  registration file. Delete the directory, Compose service, Caddy route, CI
+  jobs, and backend wiring yourself, deliberately and in the same reviewed
+  change.
+- Rename an application: `git mv` the directory, `make app-unregister` the old
+  id, `make app-register` the new id and path, then update every reference
+  (Compose service and build paths, Caddy, CI, workspace package names).
+- Run `make app-list` and `make app-validate` before build or deployment work.
+
+Registry commands never touch Docker Compose, Caddy, backend configuration,
+migrations, CI, or the manifest. Wiring an application into the runtime is an
+explicit, reviewed change. Record it in an ADR when it is material. Never edit
+registration files by hand when a `make app-*` target exists for the change.
+
+## Supported platforms
+
+Lifecycle scripts run on Ubuntu, macOS, and Windows through WSL2. Keep them
+portable: Bash 3.2-compatible syntax (no associative arrays, `mapfile`, or
+`${var,,}`), and no GNU-only flags such as `sed -i`, `date --utc`,
+`readlink -f`, or a bare `sha256sum` (use the `sha256` helper in
+`infra/scripts/lib.sh`). Native PowerShell and CMD are not supported.
 
 ## Delivery rules
 

@@ -4,19 +4,29 @@ services:
   db:
     image: ${IMAGE_REGISTRY}/${SUPABASE_POSTGRES_IMAGE}
     restart: unless-stopped
+    # The Supabase Postgres image creates its own superuser (supabase_admin)
+    # and service roles. Do not override POSTGRES_USER, and do not replace
+    # /docker-entrypoint-initdb.d: mount individual files beside the image's
+    # own init scripts instead.
     environment:
+      POSTGRES_HOST: /var/run/postgresql
+      POSTGRES_PORT: 5432
+      PGPORT: 5432
       POSTGRES_DB: ${POSTGRES_DB}
-      POSTGRES_USER: ${POSTGRES_USER}
+      PGDATABASE: ${POSTGRES_DB}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXP: ${JWT_EXPIRY}
     ports:
       - "${SUPABASE_BIND_ADDRESS}:${POSTGRES_PORT}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      - ../supabase/volumes/db/init:/docker-entrypoint-initdb.d:ro
+      - ../supabase/volumes/db/init/roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-roles.sql:ro
+      - ../supabase/volumes/db/init/jwt.sql:/docker-entrypoint-initdb.d/init-scripts/99-jwt.sql:ro
+      - ../supabase/volumes/db/init/realtime.sql:/docker-entrypoint-initdb.d/migrations/99-realtime.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -h localhost -d ${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -66,13 +76,17 @@ services:
       db: { condition: service_healthy }
     environment:
       PORT: 4000
+      APP_NAME: realtime
+      RLIMIT_NOFILE: "10000"
+      SEED_SELF_HOST: "true"
       DB_HOST: db
       DB_PORT: 5432
       DB_USER: supabase_admin
       DB_PASSWORD: ${POSTGRES_PASSWORD}
       DB_NAME: ${POSTGRES_DB}
       DB_AFTER_CONNECT_QUERY: SET search_path TO _realtime
-      DB_ENC_KEY: ${JWT_SECRET}
+      # AES-128 key: exactly 16 characters.
+      DB_ENC_KEY: ${REALTIME_DB_ENC_KEY}
       API_JWT_SECRET: ${JWT_SECRET}
       SECRET_KEY_BASE: ${JWT_SECRET}${JWT_SECRET}
       ERL_AFLAGS: -proto_dist inet_tcp
@@ -177,6 +191,9 @@ services:
       meta: { condition: service_started }
       kong: { condition: service_started }
     environment:
+      # Next.js otherwise listens only on the container hostname, which breaks
+      # the image's localhost healthcheck.
+      HOSTNAME: 0.0.0.0
       STUDIO_PG_META_URL: http://meta:8080
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       DEFAULT_ORGANIZATION_NAME: ${STUDIO_DEFAULT_ORGANIZATION}

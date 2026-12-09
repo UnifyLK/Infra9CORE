@@ -1,5 +1,5 @@
 [package]
-name = "{{PROJECT_SLUG}}-desktop"
+name = "{{PROJECT_SLUG}}-{{APP_NAME}}"
 version = "0.1.0"
 edition = "2021"
 

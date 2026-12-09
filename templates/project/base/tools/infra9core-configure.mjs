@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import process from "node:process";
@@ -9,6 +10,12 @@ import { applySarvaOpsPortAllocation } from "./sarvaops-ports.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const configPath = path.join(root, ".infra9core", "config.json");
 const yes = process.argv.includes("--yes");
+// Without a terminal, readline would stop silently at end of input and leave
+// the caller believing configuration succeeded.
+if (!yes && !process.stdin.isTTY) {
+  console.error("Infra9CORE configuration needs an interactive terminal. To accept the current values non-interactively, run: make infra9core YES=1");
+  process.exit(1);
+}
 const force = process.argv.includes("--force-managed-files");
 const gatewayExposureModes = ["private-bff", "public-supabase"];
 
@@ -20,7 +27,7 @@ function setEnv(source, key, value) {
 function renderCaddy(source, config) {
   const publicSupabase = config.deployment.gatewayExposureMode === "public-supabase";
   const gatewayRoute = publicSupabase ? [
-    "\t@supabase path /auth/v1/* /rest/v1/* /realtime/v1/* /storage/v1/* /functions/v1/*",
+    "\t@supabase path /auth/v1/* /rest/v1/* /graphql/v1 /graphql/v1/* /realtime/v1/* /storage/v1/* /functions/v1/*",
     "\thandle @supabase {",
     `\t\treverse_proxy 127.0.0.1:${config.deployment.supabaseApiPort}`,
     "\t}",
@@ -58,8 +65,23 @@ function renderSarvaOpsImport(config) {
   return `# Managed by Infra9CORE. Import this file through SarvaOps; do not use it as /etc/caddy/Caddyfile.\n# Each site is deliberately an explicit single-host proxy because the SarvaOps importer rejects multi-host and wildcard blocks.\n# Wildcard tenancy needs a separately reviewed SarvaOps capability; it is intentionally not represented here.\n\n${normalizedHosts.map((host) => `www.${host} {\n\tredir https://${host}{uri} permanent\n}\n\n${host} {\n\treverse_proxy 127.0.0.1:${port}\n}\n`).join("\n")}`;
 }
 
+// Application boundaries come from the registry, the single source of
+// application identity, rather than from generation-time recipe choices.
+function registeredApplications() {
+  const directory = path.join(root, ".infra9core", "apps");
+  let files = [];
+  try { files = readdirSync(directory).filter((file) => file.endsWith(".json")).sort(); } catch { return "- No application is registered."; }
+  if (!files.length) return "- No application is registered.";
+  return files.map((file) => {
+    try {
+      const app = JSON.parse(readFileSync(path.join(directory, file), "utf8"));
+      return `- \`${app.path}\` (type \`${app.type}\`, id \`${app.id}\`)`;
+    } catch { return `- \`${file}\` is invalid; run \`make app-validate\``; }
+  }).join("\n");
+}
+
 function renderPrompt(config) {
-  const apps = config.project.apps.length ? config.project.apps.map((app) => `- \`${app}\``).join("\n") : "- No application recipe was selected.";
+  const apps = registeredApplications();
   const gatewayContract = config.deployment.gatewayExposureMode === "private-bff"
     ? "- Gateway exposure: `private-bff`; native Caddy exposes only the application. Kong and Studio remain Docker-private at `http://kong:8000`."
     : `- Gateway exposure: \`public-supabase\`; native Caddy exposes reviewed Supabase gateway routes and protected Studio at \`${config.deployment.studioDomain}\`.`;
@@ -98,20 +120,26 @@ async function ask(question, current, rl) {
   return answer || current;
 }
 
+// Interactive answers are re-asked on invalid input instead of discarding
+// every earlier answer; with --yes an invalid stored value is an error.
+async function askValid(question, current, rl, isValid, message) {
+  for (;;) {
+    const value = await ask(question, current, rl);
+    if (isValid(value)) return value;
+    if (yes) throw new Error(message);
+    console.error(message);
+  }
+}
+
 async function askGatewayExposureMode(current, rl) {
-  const value = await ask("Gateway exposure mode (private-bff or public-supabase)", current, rl);
-  if (!gatewayExposureModes.includes(value)) throw new Error("Gateway exposure mode must be private-bff or public-supabase");
-  return value;
+  return askValid("Gateway exposure mode (private-bff or public-supabase)", current, rl, (value) => gatewayExposureModes.includes(value), "Gateway exposure mode must be private-bff or public-supabase");
 }
 
 async function askPortAllocation(current, rl) {
-  const provider = await ask("Host port allocation (direct or sarvaops)", current?.provider ?? "direct", rl);
-  if (!["direct", "sarvaops"].includes(provider)) throw new Error("Host port allocation must be direct or sarvaops");
+  const provider = await askValid("Host port allocation (direct or sarvaops)", current?.provider ?? "direct", rl, (value) => ["direct", "sarvaops"].includes(value), "Host port allocation must be direct or sarvaops");
   if (provider === "direct") return { provider };
-  const rawProjectNumber = await ask("SarvaOps project number", String(current?.projectNumber ?? ""), rl);
-  const projectNumber = Number(rawProjectNumber);
-  if (!Number.isInteger(projectNumber)) throw new Error("SarvaOps project number must be an integer");
-  return { provider, projectNumber };
+  const rawProjectNumber = await askValid("SarvaOps project number (1-64)", String(current?.projectNumber ?? ""), rl, (value) => Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 64, "SarvaOps project number must be an integer from 1 through 64");
+  return { provider, projectNumber: Number(rawProjectNumber) };
 }
 
 async function main() {

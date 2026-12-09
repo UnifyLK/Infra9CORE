@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { TEST_BASH } from "./shell.js";
 import { PACKAGE_MANAGER_VERSIONS } from "../src/constants.js";
 import { describePlan, generateProject } from "../src/generator.js";
 import { inspectReadinessUpgrade } from "../src/upgrade-diagnostics.js";
@@ -103,10 +104,10 @@ test("Firebase validator excludes itself but still detects credential-shaped con
     await writeFile(docker, "#!/usr/bin/env bash\nexit 0\n");
     await chmod(docker, 0o755);
     const env = { ...process.env, PATH: `${fakeBin}:${path.dirname(process.execPath)}:${process.env.PATH}` };
-    const clean = spawnSync("bash", ["tools/validate.sh"], { cwd: destination, encoding: "utf8", env });
+    const clean = spawnSync(TEST_BASH, ["tools/validate.sh"], { cwd: destination, encoding: "utf8", env });
     assert.equal(clean.status, 0, clean.stderr);
     await writeFile(path.join(destination, "credential-fixture.txt"), "BEGIN PRIVATE KEY");
-    const unsafe = spawnSync("bash", ["tools/validate.sh"], { cwd: destination, encoding: "utf8", env });
+    const unsafe = spawnSync(TEST_BASH, ["tools/validate.sh"], { cwd: destination, encoding: "utf8", env });
     assert.notEqual(unsafe.status, 0);
     assert.notEqual(unsafe.status, 0);
   } finally { await rm(parent, { recursive: true, force: true }); }
@@ -139,7 +140,7 @@ test("reports Git initialization explicitly and produces read-only upgrade advis
   const destination = path.join(parent, "project");
   try {
     const result = await generateProject({ destination, projectName: "Git Outcome", apps: ["sveltekit"], backend: "firebase", features: [], packageManager: "pnpm", git: false });
-    assert.deepEqual(result.git, { requested: false, initialized: false });
+    assert.deepEqual(result.git, { requested: false, initialized: false, existing: false });
     const manifest = JSON.parse(await readFile(path.join(destination, ".infra9core/manifest.json"), "utf8"));
     const notices = await inspectReadinessUpgrade(destination, manifest);
     assert.ok(notices.some((notice) => notice.includes("pnpm-lock.yaml")));
@@ -243,8 +244,8 @@ test("environment setup prompts for and writes every required local value", asyn
   const destination = path.join(parent, "configured");
   try {
     await generateProject({ destination, projectName: "Configured", apps: [], features: [], packageManager: "npm", git: false });
-    const values = ["dbpass", "jwt-secret-long-enough", "anon-key", "service-key", "dashboard-user", "dashboard-pass", "smtp.example.test", "smtp-user", "smtp-pass"];
-    const result = spawnSync("bash", ["infra/scripts/env-init.sh"], {
+    const values = ["dbpass", "jwt-secret-long-enough", "realtime16charsk", "anon-key", "service-key", "dashboard-user", "dashboard-pass", "smtp.example.test", "smtp-user", "smtp-pass"];
+    const result = spawnSync(TEST_BASH, ["infra/scripts/env-init.sh"], {
       cwd: destination, input: `${values.join("\n")}\n`, encoding: "utf8",
     });
     assert.equal(result.status, 0, result.stderr);
@@ -252,7 +253,7 @@ test("environment setup prompts for and writes every required local value", asyn
     assert.match(env, /POSTGRES_PASSWORD=dbpass/);
     assert.match(env, /SMTP_HOST=smtp\.example\.test/);
     assert.doesNotMatch(env, /CHANGE_ME/);
-    const sourced = spawnSync("bash", ["-c", 'set -a; source infra/env/.env; test "$STUDIO_DEFAULT_ORGANIZATION" = "Default Organization"; test "$STUDIO_DEFAULT_PROJECT" = "Default Project"'], {
+    const sourced = spawnSync(TEST_BASH, ["-c", 'set -a; source infra/env/.env; test "$STUDIO_DEFAULT_ORGANIZATION" = "Default Organization"; test "$STUDIO_DEFAULT_PROJECT" = "Default Project"'], {
       cwd: destination,
       encoding: "utf8",
     });
@@ -267,8 +268,8 @@ test("environment setup securely generates owned secrets when left blank", async
   const destination = path.join(parent, "configured");
   try {
     await generateProject({ destination, projectName: "Configured", apps: [], features: [], packageManager: "npm", git: false });
-    const values = ["", "", "", "", "dashboard-user", "", "smtp.example.test", "smtp-user", "smtp-pass"];
-    const result = spawnSync("bash", ["infra/scripts/env-init.sh"], {
+    const values = ["", "", "", "", "", "dashboard-user", "", "smtp.example.test", "smtp-user", "smtp-pass"];
+    const result = spawnSync(TEST_BASH, ["infra/scripts/env-init.sh"], {
       cwd: destination, input: `${values.join("\n")}\n`, encoding: "utf8",
     });
     assert.equal(result.status, 0, result.stderr);
@@ -277,6 +278,7 @@ test("environment setup securely generates owned secrets when left blank", async
     assert.match(value("POSTGRES_PASSWORD"), /^[A-Za-z0-9_-]{40,}$/);
     assert.match(value("JWT_SECRET"), /^[A-Za-z0-9_-]{60,}$/);
     assert.match(value("DASHBOARD_PASSWORD"), /^[A-Za-z0-9_-]{40,}$/);
+    assert.match(value("REALTIME_DB_ENC_KEY"), /^[A-Za-z0-9_-]{16}$/);
     for (const [name, role] of [["SUPABASE_ANON_KEY", "anon"], ["SUPABASE_SERVICE_ROLE_KEY", "service_role"]]) {
       const token = value(name);
       assert.match(token, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
@@ -288,13 +290,31 @@ test("environment setup securely generates owned secrets when left blank", async
   }
 });
 
+test("environment setup accepts values from the environment and fails clearly without input", async () => {
+  const parent = await mkdtemp(path.join(os.tmpdir(), "infra9core-env-noninteractive-"));
+  const destination = path.join(parent, "configured");
+  try {
+    await generateProject({ destination, projectName: "Configured", apps: [], features: [], packageManager: "npm", git: false });
+    const missing = spawnSync(TEST_BASH, ["infra/scripts/env-init.sh"], { cwd: destination, input: "", encoding: "utf8" });
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.stderr, /No input for DASHBOARD_USERNAME.*make env DASHBOARD_USERNAME=<value>/);
+    const env = { ...process.env, DASHBOARD_USERNAME: "admin", SMTP_HOST: "localhost", SMTP_USER: "none", SMTP_PASS: "none" };
+    const supplied = spawnSync(TEST_BASH, ["infra/scripts/env-init.sh"], { cwd: destination, input: "\n\n\n\n\n\n", encoding: "utf8", env });
+    assert.equal(supplied.status, 0, supplied.stderr);
+    assert.match(supplied.stdout, /Using SMTP_HOST from the environment/);
+    assert.match(await readFile(path.join(destination, "infra/env/.env"), "utf8"), /^SMTP_HOST=localhost$/m);
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
 test("environment setup rejects identical database and JWT secrets before writing", async () => {
   const parent = await mkdtemp(path.join(os.tmpdir(), "infra9core-env-secret-separation-"));
   const destination = path.join(parent, "configured");
   try {
     await generateProject({ destination, projectName: "Configured", apps: [], features: [], packageManager: "npm", git: false });
-    const values = ["same-secret", "same-secret", "anon-key", "service-key", "dashboard-user", "dashboard-pass", "smtp.example.test", "smtp-user", "smtp-pass"];
-    const result = spawnSync("bash", ["infra/scripts/env-init.sh"], {
+    const values = ["same-secret", "same-secret", "", "anon-key", "service-key", "dashboard-user", "dashboard-pass", "smtp.example.test", "smtp-user", "smtp-pass"];
+    const result = spawnSync(TEST_BASH, ["infra/scripts/env-init.sh"], {
       cwd: destination, input: `${values.join("\n")}\n`, encoding: "utf8",
     });
     assert.notEqual(result.status, 0);

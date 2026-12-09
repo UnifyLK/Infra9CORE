@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { TEST_BASH } from "./shell.js";
 import { parseCliArguments } from "../src/arguments.js";
 import { generateProject } from "../src/generator.js";
 import { inspectProject } from "../src/project-doctor.js";
@@ -117,7 +118,7 @@ test("regression: native Firebase environment initialization has its shared shel
     const helper = path.join(destination, "infra/scripts/lib.sh");
     await chmod(envInit, 0o755);
     await chmod(helper, 0o755);
-    const result = spawnSync("bash", ["infra/scripts/env-init.sh"], {
+    const result = spawnSync(TEST_BASH, ["infra/scripts/env-init.sh"], {
       cwd: destination,
       input: "demo-infra9core\n",
       encoding: "utf8",

@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:{{PROJECT_SNAKE}}_mobile/main.dart';
+import 'package:{{PROJECT_SNAKE}}_{{APP_SNAKE}}/main.dart';
 
 void main() {
   testWidgets('renders the generated application shell', (tester) async {

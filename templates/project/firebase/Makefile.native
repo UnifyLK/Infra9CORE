@@ -1,10 +1,10 @@
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
-.PHONY: help infra9core env doctor validate firebase-emulators firebase-deploy app-create app-list app-validate app-build app-test clean
+.PHONY: help infra9core env doctor validate firebase-emulators firebase-deploy clean app-list app-validate app-register app-create app-unregister app-build app-test
 help:
 	@awk 'BEGIN {FS=":.*## "; print "Usage: make <target>"} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
-infra9core: ## Configure Firebase deployment identity
-	@node tools/infra9core-configure.mjs
+infra9core: ## Configure Firebase deployment identity (YES=1 accepts current values non-interactively)
+	@node tools/infra9core-configure.mjs $(if $(YES),--yes)
 env: ## Create local Firebase configuration without overwriting it
 	@infra/scripts/env-init.sh
 doctor: ## Validate Node, Firebase tooling, and configuration
@@ -15,15 +15,19 @@ firebase-emulators: ## Start Firebase Emulator Suite for local integration work
 	@firebase emulators:start --config firebase/firebase.json --project "$${FIREBASE_PROJECT_ID:-demo-infra9core}"
 firebase-deploy: ## Deploy reviewed project-owned Firebase configuration
 	@firebase deploy --config firebase/firebase.json --project "$${FIREBASE_PROJECT_ID:?run make env first}"
-app-create: ## Register a generic app (APP=id; optional GROUP, TYPE, capabilities)
-	@node tools/infra9core-app.mjs create APP="$(APP)" GROUP="$(GROUP)" TYPE="$(TYPE)" CAPABILITIES="$(CAPABILITIES)" DEPENDENCIES="$(DEPENDENCIES)"
 app-list: ## List registered applications
 	@node tools/infra9core-app.mjs list
-app-validate: ## Validate application registrations
+app-validate: ## Validate every application registration
 	@node tools/infra9core-app.mjs validate
-app-build: ## Build one registered JavaScript app (APP=id)
+app-register: ## Record an existing dir/submodule (APP=id; optional APP_PATH, TYPE, CAPABILITIES, DEPENDENCIES)
+	@node tools/infra9core-app.mjs register APP="$(APP)" APP_PATH="$(APP_PATH)" TYPE="$(TYPE)" CAPABILITIES="$(CAPABILITIES)" DEPENDENCIES="$(DEPENDENCIES)"
+app-create: ## Create a new empty app boundary (APP=id; optional GROUP, TYPE, CAPABILITIES, DEPENDENCIES)
+	@node tools/infra9core-app.mjs create APP="$(APP)" GROUP="$(GROUP)" TYPE="$(TYPE)" CAPABILITIES="$(CAPABILITIES)" DEPENDENCIES="$(DEPENDENCIES)"
+app-unregister: ## Remove only .infra9core/apps/APP.json; never deletes the app directory
+	@node tools/infra9core-app.mjs unregister APP="$(APP)"
+app-build: ## Run the build script of one registered JavaScript app (APP=id)
 	@node tools/infra9core-app.mjs run APP="$(APP)" SCRIPT=build
-app-test: ## Test one registered JavaScript app (APP=id)
+app-test: ## Run the test script of one registered JavaScript app (APP=id)
 	@node tools/infra9core-app.mjs run APP="$(APP)" SCRIPT=test
 clean: ## Remove local build output; keep Firebase configuration
 	@find apps packages shared -type d \( -name dist -o -name build -o -name coverage \) -prune -exec rm -rf -- {} + 2>/dev/null || true

@@ -84,7 +84,7 @@ test("doctor rejects malformed manifest metadata", async () => {
     await generateProject({ destination, projectName: "Doctor Project", apps: ["go"], features: [], packageManager: "npm", git: false });
     const target = path.join(destination, ".infra9core", "manifest.json");
     const manifest = JSON.parse(await readFile(target, "utf8"));
-    manifest.project.appDirectories.go = "../outside";
+    manifest.project.appDirectories = { go: "../outside" };
     await writeFile(target, JSON.stringify(manifest));
     const result = await inspectProject(destination);
     assert.equal(result.ok, false);

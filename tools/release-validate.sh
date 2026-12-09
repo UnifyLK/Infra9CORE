@@ -54,24 +54,10 @@ node "$audit_project/tools/infra9core-configure.mjs" --yes
 # generated Dockerfile and CI workflow.
 corepack pnpm@10.15.1 --dir "$audit_project" install --no-frozen-lockfile
 
-node --input-type=module - "$audit_project/infra/env/.env" <<'NODE'
-import { readFile, writeFile } from "node:fs/promises";
-const target = process.argv[2];
-let env = await readFile(target.replace(/\.env$/, ".env.example"), "utf8");
-const values = {
-  POSTGRES_PASSWORD: "release_audit_database_password_123",
-  JWT_SECRET: "release_audit_jwt_secret_at_least_32_characters",
-  SUPABASE_ANON_KEY: "release_audit_anon_key",
-  SUPABASE_SERVICE_ROLE_KEY: "release_audit_service_key",
-  DASHBOARD_USERNAME: "release-audit",
-  DASHBOARD_PASSWORD: "release_audit_dashboard_password_123",
-  SMTP_HOST: "smtp.example.invalid",
-  SMTP_USER: "release-audit",
-  SMTP_PASS: "release_audit_smtp_password",
-};
-for (const [key, value] of Object.entries(values)) env = env.replace(new RegExp(`^${key}=.*$`, "m"), `${key}=${value}`);
-await writeFile(target, env);
-NODE
+# Create the local environment through the same path users take, supplying
+# the values that cannot be generated; secrets and signed keys are generated.
+(cd "$audit_project" && make env DASHBOARD_USERNAME=release-audit SMTP_HOST=smtp.example.invalid \
+  SMTP_USER=release-audit SMTP_PASS=release-audit-smtp </dev/null)
 
 if rg -n '\{\{[A-Z_]+\}\}' "$audit_project"; then
   echo "Unresolved template tokens found." >&2
@@ -97,6 +83,24 @@ for service_port in web:3000 api-python:8080 api-go:8080 api-rust:8080; do
   curl --fail --silent --show-error "http://127.0.0.1:${host_port}/health" >/dev/null
 done
 "${audit_compose[@]}" down --remove-orphans
+
+# Boot the complete self-hosted Supabase stack from an empty database and
+# prove the services a product depends on actually work through Kong.
+"${audit_compose[@]}" up --detach --wait --wait-timeout 300
+set -a; source "$audit_project/infra/env/.env"; set +a
+kong="http://127.0.0.1:${SUPABASE_API_PORT}"
+curl --fail --silent --show-error -H "apikey: $SUPABASE_ANON_KEY" "$kong/auth/v1/health" >/dev/null
+curl --fail --silent --show-error -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY" "$kong/rest/v1/" >/dev/null
+curl --fail --silent --show-error -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" "$kong/storage/v1/bucket" >/dev/null
+curl --fail --silent --show-error -X POST -H "apikey: $SUPABASE_ANON_KEY" -H "Content-Type: application/json" \
+  -d '{"query":"{ __typename }"}' "$kong/graphql/v1" | grep -q '"__typename"'
+curl --fail --silent --show-error -o /dev/null "http://127.0.0.1:${SUPABASE_STUDIO_PORT}/api/platform/profile"
+for service in auth rest realtime storage; do
+  restarts="$(docker inspect --format '{{.RestartCount}}' "$("${audit_compose[@]}" ps --quiet "$service")")"
+  [[ "$restarts" == "0" ]] || { echo "Supabase service $service restarted $restarts time(s)." >&2; exit 1; }
+done
+(cd "$audit_project" && make migrate && make backup)
+"${audit_compose[@]}" down --remove-orphans --volumes
 corepack pnpm@10.15.1 --dir "$audit_project" lint
 corepack pnpm@10.15.1 --dir "$audit_project" typecheck
 corepack pnpm@10.15.1 --dir "$audit_project" test
