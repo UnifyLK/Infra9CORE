@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - Name applications at generation time with `--apps type:name`, and select a
   recipe more than once when names differ. Interactive generation asks for
