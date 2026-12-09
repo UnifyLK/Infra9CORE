@@ -39,6 +39,20 @@ services:
         config: { hide_credentials: false }
       - name: acl
         config: { hide_groups_header: true, allow: [admin, anon] }
+  - name: graphql
+    url: http://rest:3000/rpc/graphql
+    routes:
+      - name: graphql-all
+        strip_path: true
+        paths: [/graphql/v1]
+    plugins:
+      - name: cors
+      - name: key-auth
+        config: { hide_credentials: true }
+      - name: request-transformer
+        config: { add: { headers: ["Content-Profile:graphql_public"] } }
+      - name: acl
+        config: { hide_groups_header: true, allow: [admin, anon] }
   - name: realtime
     url: http://realtime:4000/socket
     routes:

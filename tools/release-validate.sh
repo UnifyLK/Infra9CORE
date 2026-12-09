@@ -92,6 +92,9 @@ kong="http://127.0.0.1:${SUPABASE_API_PORT}"
 curl --fail --silent --show-error -H "apikey: $SUPABASE_ANON_KEY" "$kong/auth/v1/health" >/dev/null
 curl --fail --silent --show-error -H "apikey: $SUPABASE_ANON_KEY" -H "Authorization: Bearer $SUPABASE_ANON_KEY" "$kong/rest/v1/" >/dev/null
 curl --fail --silent --show-error -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" "$kong/storage/v1/bucket" >/dev/null
+curl --fail --silent --show-error -X POST -H "apikey: $SUPABASE_ANON_KEY" -H "Content-Type: application/json" \
+  -d '{"query":"{ __typename }"}' "$kong/graphql/v1" | grep -q '"__typename"'
+curl --fail --silent --show-error -o /dev/null "http://127.0.0.1:${SUPABASE_STUDIO_PORT}/api/platform/profile"
 for service in auth rest realtime storage; do
   restarts="$(docker inspect --format '{{.RestartCount}}' "$("${audit_compose[@]}" ps --quiet "$service")")"
   [[ "$restarts" == "0" ]] || { echo "Supabase service $service restarted $restarts time(s)." >&2; exit 1; }

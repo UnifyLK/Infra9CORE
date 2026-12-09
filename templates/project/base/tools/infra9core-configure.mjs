@@ -27,7 +27,7 @@ function setEnv(source, key, value) {
 function renderCaddy(source, config) {
   const publicSupabase = config.deployment.gatewayExposureMode === "public-supabase";
   const gatewayRoute = publicSupabase ? [
-    "\t@supabase path /auth/v1/* /rest/v1/* /realtime/v1/* /storage/v1/* /functions/v1/*",
+    "\t@supabase path /auth/v1/* /rest/v1/* /graphql/v1 /graphql/v1/* /realtime/v1/* /storage/v1/* /functions/v1/*",
     "\thandle @supabase {",
     `\t\treverse_proxy 127.0.0.1:${config.deployment.supabaseApiPort}`,
     "\t}",

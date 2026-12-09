@@ -134,7 +134,7 @@ export async function inspectProject(projectPath) {
   }
   if (backend === "supabase" && firstRunConfig?.deployment?.gatewayExposureMode === "private-bff") {
     const caddy = await readFile(path.join(root, "infra", "caddy", "Caddyfile"), "utf8").catch((error) => error.code === "ENOENT" ? null : Promise.reject(error));
-    if (caddy && /(?:auth|rest|realtime|storage|functions)\/v1|127\.0\.0\.1:(?:8000|3001)/.test(caddy)) {
+    if (caddy && /(?:auth|rest|graphql|realtime|storage|functions)\/v1|127\.0\.0\.1:(?:8000|3001)/.test(caddy)) {
       findings.push("private-bff Caddyfile exposes a prohibited Supabase or Studio route");
     }
   }

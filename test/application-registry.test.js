@@ -38,6 +38,10 @@ test("applications can be named at generation time and a recipe can repeat", asy
     assert.match(compose, /^ {2}platform-app:$/m);
     assert.match(compose, /dockerfile: apps\/platform-app\/Dockerfile/);
     assert.match(compose, /^ {2}relay-api:$/m);
+    assert.match(compose, /image: registry-project-platform-app:local/, "local images are namespaced by project");
+    const kong = await readFile(path.join(destination, "infra/supabase/volumes/api/kong.yml"), "utf8");
+    assert.match(kong, /paths: \[\/graphql\/v1\]/);
+    assert.match(kong, /Content-Profile:graphql_public/);
     assert.match(await readFile(path.join(destination, "apps/platform-app/package.json"), "utf8"), /"@workspace\/platform-app"/);
     assert.match(await readFile(path.join(destination, "apps/relay-api/Cargo.toml"), "utf8"), /name = "registry-project-relay-api"/);
     assert.match(await readFile(path.join(destination, "apps/relay-api/Dockerfile"), "utf8"), /release\/registry-project-relay-api /);
